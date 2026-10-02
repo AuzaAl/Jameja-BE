@@ -1,0 +1,96 @@
+version: '3.8'
+
+services:
+  # PostgreSQL 18 for transactional data (ACID compliance)
+  postgres:
+    image: postgres:18
+    container_name: jameja-postgres
+    environment:
+      POSTGRES_DB: jameja
+      POSTGRES_USER: jameja
+      POSTGRES_PASSWORD: secret
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U jameja"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Redis 8.10 for cache, queue, and broadcasting
+  redis:
+    image: redis:8.10-alpine
+    container_name: jameja-redis
+    ports:
+      - "6379:6379"
+    command: redis-server --save 20 1 --loglevel warning
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Mailpit for development email testing
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: jameja-mailpit
+    ports:
+      - "1025:1025"  # SMTP
+      - "8025:8025"  # Web UI
+    environment:
+      MP_SMTP_AUTH_ACCEPT_ANY: 1
+      MP_SMTP_AUTH_ALLOW_INSECURE: 1
+
+  # Laravel Reverb WebSocket server (realtime broadcasting)
+  reverb:
+    image: php:8.4-cli-alpine
+    container_name: jameja-reverb
+    depends_on:
+      - redis
+    environment:
+      REVERB_SERVER_HOST: 0.0.0.0
+      REVERB_SERVER_PORT: 8080
+      REVERB_APP_ID: ${REVERB_APP_ID:-537164}
+      REVERB_APP_KEY: ${REVERB_APP_KEY:-vylcd7sgcs4roggwflf6}
+      REVERB_APP_SECRET: ${REVERB_APP_SECRET:-31xe0l4sd7lbdt3tqotp}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+    working_dir: /var/www/html
+    volumes:
+      - .:/var/www/html
+    command: sh -c "composer install --ignore-platform-reqs && php artisan reverb:start --host=0.0.0.0 --port=8080"
+    ports:
+      - "8080:8080"
+    restart: unless-stopped
+
+  # Laravel Horizon queue worker monitoring (Linux-only due to pcntl/posix)
+  horizon:
+    image: php:8.4-cli-alpine
+    container_name: jameja-horizon
+    depends_on:
+      - postgres
+      - redis
+    environment:
+      DB_CONNECTION: pgsql
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_DATABASE: jameja
+      DB_USERNAME: jameja
+      DB_PASSWORD: secret
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      QUEUE_CONNECTION: redis
+      CACHE_STORE: redis
+    working_dir: /var/www/html
+    volumes:
+      - .:/var/www/html
+    command: sh -c "composer install --ignore-platform-reqs && php artisan horizon"
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  redisdata:

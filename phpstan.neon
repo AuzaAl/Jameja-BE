@@ -1,0 +1,17 @@
+includes:
+    - vendor/larastan/larastan/extension.neon
+
+parameters:
+    paths:
+        - app/
+        - routes/
+        - database/factories/
+        - database/seeders/
+
+    # Level 9 is the highest level. Start lower (e.g. 5) and raise over time.
+    level: 6
+
+    ignoreErrors: []
+
+    excludePaths:
+        - database/migrations/*

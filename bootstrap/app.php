@@ -1,0 +1,67 @@
+<?php
+
+use App\Http\Middleware\EnsureIdempotency;
+use App\Support\ApiResponse;
+use Illuminate\Auth\AuthenticationException;
+use Illuminate\Foundation\Application;
+use Illuminate\Foundation\Configuration\Exceptions;
+use Illuminate\Foundation\Configuration\Middleware;
+use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
+
+return Application::configure(basePath: dirname(__DIR__))
+    ->withRouting(
+        web: __DIR__.'/../routes/web.php',
+        api: __DIR__.'/../routes/api.php',
+        commands: __DIR__.'/../routes/console.php',
+        channels: __DIR__.'/../routes/channels.php',
+        health: '/up',
+    )
+    ->withMiddleware(function (Middleware $middleware): void {
+        // [01.14] Replay-safe order/payment submits via `Idempotency-Key` header.
+        $middleware->alias(['idempotency' => EnsureIdempotency::class]);
+
+        // Sanctum SPA: stateful (cookie) auth for first-party Next.js frontend.
+        $middleware->statefulApi();
+    })
+    ->withExceptions(function (Exceptions $exceptions): void {
+        // [01.13] API errors always return the uniform JSON envelope, never HTML.
+        $isApi = fn (Request $request) => $request->is('api/*') || $request->expectsJson();
+
+        $exceptions->render(function (ValidationException $e, Request $request) use ($isApi) {
+            if (! $isApi($request)) {
+                return null;
+            }
+
+            return ApiResponse::validationError($e->errors(), $e->getMessage() ?: 'Validation failed');
+        });
+
+        $exceptions->render(function (AuthenticationException $e, Request $request) use ($isApi) {
+            if (! $isApi($request)) {
+                return null;
+            }
+
+            return ApiResponse::unauthorized();
+        });
+
+        $exceptions->render(function (NotFoundHttpException $e, Request $request) use ($isApi) {
+            if (! $isApi($request)) {
+                return null;
+            }
+
+            return ApiResponse::notFound();
+        });
+
+        $exceptions->render(function (HttpExceptionInterface $e, Request $request) use ($isApi) {
+            if (! $isApi($request)) {
+                return null;
+            }
+
+            $status = $e->getStatusCode();
+            $message = $e->getMessage() !== '' ? $e->getMessage() : 'Request failed';
+
+            return ApiResponse::error($message, $status);
+        });
+    })->create();
