@@ -1,0 +1,92 @@
+<?php
+
+namespace Database\Seeders;
+
+use App\Enums\DiningTableStatus;
+use App\Models\Area;
+use App\Models\DiningTable;
+use App\Models\Outlet;
+use Illuminate\Database\Seeder;
+use Illuminate\Support\Str;
+
+class OutletSeeder extends Seeder
+{
+    /**
+     * Seed demo outlets, areas, and dining tables.
+     */
+    public function run(): void
+    {
+        /** @var array<int, array{name: string, slug: string, address: string, phone: string}> $outlets */
+        $outlets = [
+            [
+                'name' => 'JaMeja Demo Pusat',
+                'slug' => 'jameja-pusat',
+                'address' => 'Jl. Merdeka No. 10, Jakarta Pusat',
+                'phone' => '021-5550001',
+            ],
+            [
+                'name' => 'JaMeja Demo Cabang',
+                'slug' => 'jameja-cabang',
+                'address' => 'Jl. Asia Afrika No. 20, Bandung',
+                'phone' => '022-5550002',
+            ],
+        ];
+
+        foreach ($outlets as $outletData) {
+            $outlet = Outlet::updateOrCreate(
+                ['slug' => $outletData['slug']],
+                [
+                    'name' => $outletData['name'],
+                    'address' => $outletData['address'],
+                    'phone' => $outletData['phone'],
+                    'timezone' => 'Asia/Jakarta',
+                    'is_active' => true,
+                ],
+            );
+
+            $this->seedAreasAndTables($outlet, $outletData['slug']);
+        }
+    }
+
+    private function seedAreasAndTables(Outlet $outlet, string $outletSlug): void
+    {
+        /** @var array<int, array{name: string, sort_order: int, tables: int, capacity: int}> $areas */
+        $areas = [
+            ['name' => 'Indoor', 'sort_order' => 1, 'tables' => 4, 'capacity' => 4],
+            ['name' => 'Outdoor', 'sort_order' => 2, 'tables' => 2, 'capacity' => 4],
+            ['name' => 'VIP', 'sort_order' => 3, 'tables' => 2, 'capacity' => 8],
+        ];
+
+        foreach ($areas as $areaData) {
+            $area = Area::updateOrCreate(
+                [
+                    'outlet_id' => $outlet->getKey(),
+                    'name' => $areaData['name'],
+                ],
+                [
+                    'sort_order' => $areaData['sort_order'],
+                    'is_active' => true,
+                ],
+            );
+
+            for ($number = 1; $number <= $areaData['tables']; $number++) {
+                $code = sprintf('%s-%02d', Str::upper(Str::substr($areaData['name'], 0, 3)), $number);
+
+                DiningTable::updateOrCreate(
+                    [
+                        'outlet_id' => $outlet->getKey(),
+                        'code' => $code,
+                    ],
+                    [
+                        'area_id' => $area->getKey(),
+                        'name' => $areaData['name'].' '.$number,
+                        'capacity' => $areaData['capacity'],
+                        'qr_token' => $outletSlug.'-'.Str::slug($code),
+                        'status' => DiningTableStatus::Available,
+                        'is_active' => true,
+                    ],
+                );
+            }
+        }
+    }
+}

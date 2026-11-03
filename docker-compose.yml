@@ -47,7 +47,7 @@ services:
 
   # Laravel Reverb WebSocket server (realtime broadcasting)
   reverb:
-    image: php:8.4-cli-alpine
+    image: php:8.5-cli-alpine
     container_name: jameja-reverb
     depends_on:
       - redis
@@ -69,7 +69,7 @@ services:
 
   # Laravel Horizon queue worker monitoring (Linux-only due to pcntl/posix)
   horizon:
-    image: php:8.4-cli-alpine
+    image: php:8.5-cli-alpine
     container_name: jameja-horizon
     depends_on:
       - postgres

@@ -9,7 +9,7 @@
                  ],
     "license":  "MIT",
     "require":  {
-        "php": "^8.3",
+        "php": "^8.5",
         "dedoc/scramble": "^0.13.46",
         "laravel/framework": "^13.0",
         "laravel/horizon": "^5.50",
@@ -66,7 +66,7 @@
                                  "./vendor/bin/pint"
                              ],
                     "analyse":  [
-                                   "./vendor/bin/phpstan analyse --configuration=phpstan.neon"
+                                   "./vendor/bin/phpstan analyse --configuration=phpstan.neon --memory-limit=1G"
                                ],
                     "post-autoload-dump":  [
                                                "Illuminate\\Foundation\\ComposerScripts::postAutoloadDump",

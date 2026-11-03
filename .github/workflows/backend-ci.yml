@@ -10,7 +10,7 @@ jobs:
   backend-test:
     runs-on: ubuntu-latest
     env:
-      PHP_VERSION: 8.4
+      PHP_VERSION: 8.5
     defaults:
       run:
         working-directory: ./Jameja-BE

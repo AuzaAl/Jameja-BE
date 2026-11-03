@@ -2,8 +2,10 @@
 
 namespace App\Providers;
 
+use App\Enums\Role;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 
@@ -22,6 +24,11 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        // Admin role implicitly has all permissions (Super Admin gate)
+        Gate::before(function ($user, $ability) {
+            return $user->hasRole(Role::Admin->value) ? true : null;
+        });
+
         // Public QR endpoints: scanned by anyone, must be abuse-resistant.
         RateLimiter::for('qr', function (Request $request) {
             return Limit::perMinute(30)->by($request->ip());
@@ -30,6 +37,36 @@ class AppServiceProvider extends ServiceProvider
         // Staff login brute-force protection.
         RateLimiter::for('login', function (Request $request) {
             $key = strtolower((string) $request->input('email', '')).'|'.$request->ip();
+
+            return [
+                Limit::perMinute(10)->by($key),
+                Limit::perHour(30)->by($key),
+            ];
+        });
+
+        // PIN login has a tighter limit; the user row also enforces a lockout.
+        RateLimiter::for('pin-login', function (Request $request) {
+            $key = strtolower((string) $request->input('email', '')).'|'.$request->ip();
+
+            return [
+                Limit::perMinute(5)->by($key),
+                Limit::perMinute(20)->by('pin|'.$request->ip()),
+            ];
+        });
+
+        // Password reset emails are expensive and a common abuse target.
+        RateLimiter::for('password-reset', function (Request $request) {
+            $key = strtolower((string) $request->input('email', '')).'|'.$request->ip();
+
+            return [
+                Limit::perMinute(5)->by($key),
+                Limit::perMinute(10)->by('password-reset|'.$request->ip()),
+            ];
+        });
+
+        // Unlock attempts are per authenticated device/user.
+        RateLimiter::for('unlock', function (Request $request) {
+            $key = (string) ($request->user()?->getAuthIdentifier() ?? 'guest').'|'.$request->ip();
 
             return Limit::perMinute(10)->by($key);
         });

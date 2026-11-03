@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Support\ApiResponse;
 use Closure;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -41,26 +42,43 @@ class EnsureIdempotency
 
         $cacheKey = 'idempotency:'.sha1($request->user()?->getAuthIdentifier().'|'.$request->path().'|'.$key);
 
-        if (Cache::has($cacheKey)) {
-            $stored = Cache::get($cacheKey);
+        $stored = Cache::get($cacheKey);
 
-            return response()->json($stored['body'] ?? null, $stored['status'] ?? 200)
+        if (is_array($stored)) {
+            if (($stored['status'] ?? null) === 'processing') {
+                return ApiResponse::error(
+                    'Permintaan sedang diproses. Silakan tunggu.',
+                    Response::HTTP_CONFLICT,
+                    null,
+                    null,
+                    'idempotency_conflict',
+                );
+            }
+
+            return response()->json($stored['body'] ?? null, (int) ($stored['status'] ?? 200))
                 ->header('Idempotent-Replayed', 'true');
         }
+
+        // Lock for 15s during execution to prevent race condition.
+        Cache::put($cacheKey, ['status' => 'processing', 'body' => null], 15);
 
         /** @var Response $response */
         $response = $next($request);
 
         if (! $response instanceof HttpResponse && ! $response instanceof JsonResponse) {
+            Cache::forget($cacheKey);
+
             return $response;
         }
 
-        // Only cache successful JSON responses.
+        // Only cache successful JSON responses. Clear failed state so client can retry.
         $status = $response->getStatusCode();
         $contentType = $response->headers->get('Content-Type', '');
         if ($status >= 200 && $status < 300 && str_contains($contentType, 'application/json')) {
             $decoded = json_decode($response->getContent() ?: 'null', true);
             Cache::put($cacheKey, ['status' => $status, 'body' => $decoded], self::TTL_SECONDS);
+        } else {
+            Cache::forget($cacheKey);
         }
 
         $response->header('Idempotent-Replayed', 'false');

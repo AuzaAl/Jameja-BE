@@ -1,5 +1,6 @@
 <?php
 
+use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -47,4 +48,20 @@ expect()->extend('toBeOne', function () {
 function something()
 {
     // ..
+}
+
+/**
+ * Login through the real API and return the issued bearer token.
+ */
+function loginTokenFor(TestCase $test, User $user, string $password = 'password'): string
+{
+    $response = $test->postJson('/api/auth/login', [
+        'email' => $user->email,
+        'password' => $password,
+        'device_name' => 'pest',
+    ]);
+
+    $response->assertOk();
+
+    return (string) $response->json('data.token');
 }

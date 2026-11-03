@@ -43,13 +43,22 @@ final class ApiResponse
         return self::success(null, $message);
     }
 
-    public static function error(string $message, int $status = Response::HTTP_BAD_REQUEST, mixed $errors = null, mixed $data = null): JsonResponse
-    {
+    public static function error(
+        string $message,
+        int $status = Response::HTTP_BAD_REQUEST,
+        mixed $errors = null,
+        mixed $data = null,
+        ?string $code = null,
+    ): JsonResponse {
         $payload = [
             'success' => false,
             'message' => $message,
             'data' => $data,
         ];
+
+        if ($code !== null) {
+            $payload['code'] = $code;
+        }
 
         if ($errors !== null) {
             $payload['errors'] = $errors;

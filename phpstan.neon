@@ -11,6 +11,9 @@ parameters:
     # Level 9 is the highest level. Start lower (e.g. 5) and raise over time.
     level: 6
 
+    # Analyse against PHP 8.5 regardless of the PHP version running the analysis.
+    phpVersion: 80500
+
     ignoreErrors: []
 
     excludePaths:

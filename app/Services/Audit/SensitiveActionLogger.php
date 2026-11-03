@@ -1,0 +1,118 @@
+<?php
+
+namespace App\Services\Audit;
+
+use App\Models\DiningTable;
+use App\Models\User;
+use Illuminate\Database\Eloquent\Model;
+use Spatie\Activitylog\Models\Activity;
+
+/**
+ * Service untuk mencatat aksi berisiko / sensitif (void, diskon, tutup meja) ke Activitylog ([05.17]).
+ */
+final class SensitiveActionLogger
+{
+    /**
+     * Catat aksi void (pembatalan item pesanan yang sudah diproses).
+     *
+     * @param  array<string, mixed>  $properties
+     */
+    public function recordVoid(
+        User $user,
+        Model $subject,
+        string $reason,
+        array $properties = [],
+    ): Activity {
+        return $this->record(
+            user: $user,
+            action: 'void',
+            subject: $subject,
+            description: sprintf('User "%s" melakukan void pada %s. Alasan: %s', $user->name, class_basename($subject), $reason),
+            properties: array_merge($properties, [
+                'reason' => $reason,
+                'action_type' => 'void',
+            ]),
+        );
+    }
+
+    /**
+     * Catat aksi pemberian diskon.
+     *
+     * @param  array<string, mixed>  $properties
+     */
+    public function recordDiscount(
+        User $user,
+        Model $subject,
+        int|float $amount,
+        string $reason,
+        array $properties = [],
+    ): Activity {
+        return $this->record(
+            user: $user,
+            action: 'discount',
+            subject: $subject,
+            description: sprintf('User "%s" memberikan diskon sebesar %s pada %s. Alasan: %s', $user->name, number_format((float) $amount, 0, ',', '.'), class_basename($subject), $reason),
+            properties: array_merge($properties, [
+                'discount_amount' => $amount,
+                'reason' => $reason,
+                'action_type' => 'discount',
+            ]),
+        );
+    }
+
+    /**
+     * Catat aksi penutupan meja (selesai sesi makan / checkout).
+     *
+     * @param  array<string, mixed>  $properties
+     */
+    public function recordTableClose(
+        User $user,
+        DiningTable $table,
+        ?string $reason = null,
+        array $properties = [],
+    ): Activity {
+        return $this->record(
+            user: $user,
+            action: 'close_table',
+            subject: $table,
+            description: sprintf('User "%s" menutup sesi meja "%s" (%s).', $user->name, $table->name ?: $table->code, $table->code),
+            properties: array_merge($properties, [
+                'table_id' => $table->getKey(),
+                'table_code' => $table->code,
+                'outlet_id' => $table->outlet_id,
+                'reason' => $reason,
+                'action_type' => 'close_table',
+            ]),
+        );
+    }
+
+    /**
+     * Helper umum pencatatan activitylog untuk aksi sensitif.
+     *
+     * @param  array<string, mixed>  $properties
+     */
+    public function record(
+        User $user,
+        string $action,
+        ?Model $subject,
+        string $description,
+        array $properties = [],
+    ): Activity {
+        $activityLogger = activity('sensitive_action')
+            ->causedBy($user)
+            ->withProperties(array_merge($properties, [
+                'causer_role' => $user->getRoleNames()->first() ?? 'staff',
+                'causer_outlet_id' => $user->outlet_id,
+            ]));
+
+        if ($subject !== null) {
+            $activityLogger->performedOn($subject);
+        }
+
+        $activity = $activityLogger->log($description);
+
+        assert($activity instanceof Activity);
+
+        return $activity;
+    }
+}

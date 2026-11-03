@@ -114,4 +114,22 @@ return [
 
     'password_timeout' => env('AUTH_PASSWORD_TIMEOUT', 10800),
 
+    /*
+    |--------------------------------------------------------------------------
+    | PIN & Session Security
+    |--------------------------------------------------------------------------
+    |
+    | Kasir/waiter may sign in with a PIN. Repeated failures lock the PIN for a
+    | short period. Authenticated devices are also locked automatically after
+    | a period of inactivity and must be unlocked with password or PIN.
+    |
+    */
+
+    'pin' => [
+        'max_attempts' => (int) env('AUTH_PIN_MAX_ATTEMPTS', 5),
+        'lock_minutes' => (int) env('AUTH_PIN_LOCK_MINUTES', 5),
+    ],
+
+    'session_lock_minutes' => (int) env('AUTH_SESSION_LOCK_MINUTES', 15),
+
 ];

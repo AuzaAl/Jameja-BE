@@ -1,6 +1,9 @@
 <?php
 
 use App\Http\Middleware\EnsureIdempotency;
+use App\Http\Middleware\EnsureOutletSelected;
+use App\Http\Middleware\EnsurePasswordChanged;
+use App\Http\Middleware\EnsureSessionUnlocked;
 use App\Support\ApiResponse;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Foundation\Application;
@@ -16,19 +19,36 @@ return Application::configure(basePath: dirname(__DIR__))
         web: __DIR__.'/../routes/web.php',
         api: __DIR__.'/../routes/api.php',
         commands: __DIR__.'/../routes/console.php',
-        channels: __DIR__.'/../routes/channels.php',
         health: '/up',
+    )
+    ->withBroadcasting(
+        __DIR__.'/../routes/channels.php',
+        ['middleware' => ['web', 'auth:sanctum', 'session.unlocked', 'password.changed']],
     )
     ->withMiddleware(function (Middleware $middleware): void {
         // [01.14] Replay-safe order/payment submits via `Idempotency-Key` header.
-        $middleware->alias(['idempotency' => EnsureIdempotency::class]);
+        $middleware->alias([
+            'idempotency' => EnsureIdempotency::class,
+            'session.unlocked' => EnsureSessionUnlocked::class,
+            'password.changed' => EnsurePasswordChanged::class,
+            'outlet.selected' => EnsureOutletSelected::class,
+        ]);
 
         // Sanctum SPA: stateful (cookie) auth for first-party Next.js frontend.
         $middleware->statefulApi();
+
+        // Echo/Reverb auth can use Bearer tokens without CSRF mismatch.
+        $middleware->validateCsrfTokens(except: ['broadcasting/*']);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         // [01.13] API errors always return the uniform JSON envelope, never HTML.
-        $isApi = fn (Request $request) => $request->is('api/*') || $request->expectsJson();
+        $exceptions->shouldRenderJsonWhen(fn (Request $request, Throwable $e) => $request->is('api/*')
+            || $request->is('broadcasting/*')
+            || $request->expectsJson());
+
+        $isApi = fn (Request $request) => $request->is('api/*')
+            || $request->is('broadcasting/*')
+            || $request->expectsJson();
 
         $exceptions->render(function (ValidationException $e, Request $request) use ($isApi) {
             if (! $isApi($request)) {
