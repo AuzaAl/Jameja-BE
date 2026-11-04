@@ -42,7 +42,9 @@ it('seeds global menu categories and routes items to the correct station', funct
     $minuman = MenuCategory::where('slug', 'minuman')->firstOrFail();
     $makanan = MenuCategory::where('slug', 'makanan')->firstOrFail();
 
-    expect($minuman->menus()->where('station', Station::Bar->value)->count())->toBe(6)
+    expect($minuman->station)->toBe(Station::Bar)
+        ->and($makanan->station)->toBe(Station::Kitchen)
+        ->and($minuman->menus()->where('station', Station::Bar->value)->count())->toBe(6)
         ->and($makanan->menus()->where('station', Station::Kitchen->value)->count())->toBe(4);
 });
 

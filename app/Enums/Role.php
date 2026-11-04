@@ -28,4 +28,25 @@ enum Role: string
     {
         return array_map(fn (self $role): string => $role->value, self::cases());
     }
+
+    /**
+     * Role yang dapat dikelola lewat API staff (admin pusat dikelola terpisah).
+     *
+     * @return array<int, self>
+     */
+    public static function staffCases(): array
+    {
+        return array_values(array_filter(
+            self::cases(),
+            fn (self $role): bool => $role !== self::Admin,
+        ));
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    public static function staffValues(): array
+    {
+        return array_map(fn (self $role): string => $role->value, self::staffCases());
+    }
 }

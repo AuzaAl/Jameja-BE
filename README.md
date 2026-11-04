@@ -9,8 +9,8 @@ Pasangan repo: `Jameja-Fe` (Next.js). Dokumen stack: `STACK.md` di repo induk.
 |---|---|
 | Framework | Laravel 13 (PHP 8.5; minimal 8.5) |
 | Auth | Sanctum 4 (SPA cookie + device token) |
-| DB | SQLite (lokal) → PostgreSQL 18 (prod) |
-| Cache/Queue | Database (lokal) → Redis 8 (prod) |
+| DB | SQLite (lokal tanpa Docker) / PostgreSQL 18 (Docker & prod) |
+| Cache/Queue | Database (lokal tanpa Docker) / Redis 8 (Docker & prod) |
 | Realtime | Reverb (WebSocket) |
 | Queue UI | Horizon (Linux/Docker saja — butuh `pcntl`/`posix`) |
 | RBAC + audit | Spatie Permission 8 + Activitylog 5 |
@@ -18,10 +18,29 @@ Pasangan repo: `Jameja-Fe` (Next.js). Dokumen stack: `STACK.md` di repo induk.
 | Observability | Pulse (`/pulse`), Telescope (`/telescope`, dev saja) |
 | Quality | Pest 4 + Pint + Larastan (PHPStan level 6) |
 
-## Cara jalan (Windows / Laragon)
+## Cara jalan (Docker — environment utama)
+
+Semua command Laravel/Composer dijalankan di container PHP 8.5, bukan PHP lokal 8.4.
+Gunakan wrapper PowerShell berikut dari root repo:
 
 ```powershell
-cd C:\AuzaCode\JaMeja\Jameja-BE
+.\scripts\docker-dev.ps1 up
+.\scripts\docker-dev.ps1 ps
+.\scripts\docker-dev.ps1 artisan migrate:status
+.\scripts\docker-dev.ps1 test
+.\scripts\docker-dev.ps1 analyse
+.\scripts\docker-dev.ps1 format
+```
+
+Detail service, port, reset volume, dan command lain ada di
+[Cara jalan (Docker — full stack)](#cara-jalan-docker--full-stack).
+
+## Cara jalan (Windows / Laragon — opsional)
+
+Hanya untuk eksperimen yang tidak membutuhkan PHP 8.5 atau Horizon. Jalankan dengan
+PHP 8.5 lokal; Horizon tetap tidak bisa berjalan native di Windows.
+
+```powershell
 composer install
 Copy-Item .env.example .env   # atau: copy .env.example .env
 php artisan key:generate
@@ -113,25 +132,136 @@ Channel realtime private (Reverb) — semua juga mengecek akses outlet:
 Token Echo dikirim lewat header `Authorization: Bearer ...`; SPA memakai cookie
 + CSRF seperti biasa.
 
-## Cara jalan (Docker — Postgres + Redis + Mailpit)
+## Menu & foto cloud
+
+Katalog menu bersifat global (tidak terikat outlet). Semua endpoint memerlukan
+`auth:sanctum`, `session.unlocked`, dan `password.changed`; endpoint baca memakai
+permission `menu.view`, endpoint ubah memakai `menu.manage`.
+
+| Method | Endpoint | Keterangan |
+|---|---|---|
+| GET/POST | `/api/menu-categories` | daftar / buat kategori |
+| GET/PUT/PATCH/DELETE | `/api/menu-categories/{category}` | detail / ubah / hapus kategori |
+| GET/POST | `/api/menus` | daftar / buat menu |
+| GET/PUT/PATCH/DELETE | `/api/menus/{menu}` | detail / ubah / hapus menu |
+| POST/DELETE | `/api/menus/{menu}/photo` | unggah / hapus foto menu |
+
+Filter daftar menu: `category_id`, `station` (`kitchen`/`bar`), `is_available`,
+dan `search`. Kategori yang masih memiliki menu tidak bisa dihapus (`409`).
+
+Station tujuan tidak lagi dipilih manual per menu. Setiap kategori memiliki
+`station` (`kitchen`/`bar`), dan station menu mengikuti kategorinya secara otomatis.
+Mengubah station kategori akan menyinkronkan semua menu di kategori tersebut.
+
+| Method | Endpoint | Keterangan |
+|---|---|---|
+| GET | `/api/stations` | daftar station + kategori & jumlah menu |
+| GET | `/api/stations/{station}` | detail station |
+| PUT | `/api/stations/{station}` | pindahkan kategori (`menu_category_ids`) ke station |
+
+Endpoint baca station memakai `menu.view`; endpoint ubah memakai `menu.manage`.
+
+Foto menu selalu disimpan ke disk cloud `MENU_PHOTO_DISK` (default `s3`), bukan ke
+server aplikasi. Path objek: `menus/{menu_id}/{uuid}.{ext}`. Konfigurasi S3/R2 ada
+di `.env.example` (`AWS_*`); untuk R2 isi `AWS_ENDPOINT`, `AWS_DEFAULT_REGION=auto`,
+dan `AWS_USE_PATH_STYLE_ENDPOINT=true`. Bucket harus dapat dibaca publik atau
+memakai `AWS_URL`/custom domain agar `photo_url` dapat diakses frontend.
+
+## Staff & role
+
+Akun staff selalu dikelola pada outlet aktif (`outlet.selected`) dan memerlukan
+permission `users.manage` (admin). Akun admin pusat tidak dikelola lewat endpoint
+ini. Role staff yang dapat diberikan: `kasir`, `waiter`, `kitchen`, dan `bar`.
+
+| Method | Endpoint | Keterangan |
+|---|---|---|
+| GET | `/api/users` | daftar akun staff outlet aktif |
+| GET | `/api/users/roles` | pilihan role staff |
+| POST | `/api/users` | buat akun staff |
+| GET | `/api/users/{user}` | detail akun staff |
+| PUT/PATCH | `/api/users/{user}` | ubah profil / reset password / status aktif |
+| PUT | `/api/users/{user}/role` | beri atau ubah role staff |
+| DELETE | `/api/users/{user}` | nonaktifkan akun staff |
+
+Filter daftar staff: `role`, `is_active`, dan `search` (nama/email/telepon).
+Password baru wajib diganti saat login berikutnya. Menonaktifkan akun mencabut
+seluruh token perangkat dan akun tidak bisa login lagi.
+
+## Area, meja & QR
+
+Area dan meja selalu terikat ke outlet aktif (`outlet.selected`). Semua endpoint
+memerlukan `auth:sanctum`, `session.unlocked`, dan `password.changed`; endpoint
+baca memakai permission `tables.view`, endpoint ubah dan QR memakai `tables.manage`.
+
+| Method | Endpoint | Keterangan |
+|---|---|---|
+| GET/POST | `/api/areas` | daftar / buat area |
+| GET/PUT/PATCH/DELETE | `/api/areas/{area}` | detail / ubah / hapus area |
+| GET/POST | `/api/tables` | daftar / buat meja |
+| GET/PUT/PATCH/DELETE | `/api/tables/{table}` | detail / ubah / hapus meja |
+| GET | `/api/tables/{table}/qr` | metadata QR + payload + SVG |
+| GET | `/api/tables/{table}/qr.svg` | unduh SVG (`?inline=1` untuk cetak) |
+
+Filter daftar meja: `area_id`, `status`, `is_active`, dan `search` (kode/nama).
+Kode meja unik per outlet dan area harus berasal dari outlet yang sama. Area yang
+masih memiliki meja tidak bisa dihapus (`409`). Meja yang punya pesanan aktif atau
+riwayat pesanan juga tidak bisa dihapus (`409`); nonaktifkan lewat `is_active`.
+`qr_token` hanya dikembalikan ke pengguna dengan `tables.manage`.
+
+QR berisi URL `QR_BASE_URL?table={code}&token={qr_token}` (token dibuat otomatis
+jika belum ada). Ukuran, margin (dalam modul QR), dan error correction diatur lewat
+`QR_CODE_SIZE`, `QR_CODE_MARGIN`, dan `QR_CODE_ERROR_CORRECT_LEVEL`.
+
+## Cara jalan (Docker — full stack)
+
+Docker Compose menjalankan seluruh stack: Laravel, Horizon, Reverb, PostgreSQL 18,
+Redis 8, dan Mailpit. Service `init` otomatis menjalankan `composer install`,
+migrasi, dan seeder sebelum aplikasi start.
 
 ```powershell
-docker compose up -d postgres redis mailpit
-# .env: DB_CONNECTION=pgsql, DB_HOST=127.0.0.1, DB_PORT=5432,
-#       DB_DATABASE=jameja, DB_USERNAME=jameja, DB_PASSWORD=secret,
-#       CACHE_STORE=redis, QUEUE_CONNECTION=redis, REDIS_HOST=127.0.0.1
-php artisan migrate
-docker compose up reverb horizon   # realtime + queue worker (Linux container)
+.\scripts\docker-dev.ps1 up
+.\scripts\docker-dev.ps1 ps
+.\scripts\docker-dev.ps1 logs init app horizon reverb
 ```
 
-Mailpit UI: http://localhost:8025 · Reverb WS: `ws://localhost:8080`.
+| Service | URL / Port | Keterangan |
+|---|---|---|
+| API | http://localhost:8000 | health: `/api/health`, docs: `/docs/api` |
+| Reverb | `ws://localhost:8080` | key: `jameja-local-key-0123456789abcdef` |
+| Mailpit | http://localhost:8025 | SMTP: `localhost:1025` |
+| PostgreSQL | `localhost:5432` | DB/user: `jameja`, password: `secret` |
+| Redis | `localhost:6379` | cache, session, queue, Horizon |
+
+`docker-compose.yml` meng-override env koneksi DB/Redis/Reverb/Mailpit, jadi tidak
+perlu mengubah `.env` untuk mode Docker. Untuk reset total (DB, Redis, vendor):
+
+```powershell
+.\scripts\docker-dev.ps1 down -v
+.\scripts\docker-dev.ps1 up
+```
+
+Command wrapper yang tersedia: `up`, `down`, `restart`, `ps`, `logs`, `shell`,
+`artisan`, `composer`, `test`, `analyse`, `format`, `fresh`, `migrate`, dan `seed`.
+
+```powershell
+.\scripts\docker-dev.ps1 artisan migrate:status
+.\scripts\docker-dev.ps1 composer require vendor/package
+.\scripts\docker-dev.ps1 test
+.\scripts\docker-dev.ps1 fresh
+```
+
+Jika PowerShell memblokir eksekusi script:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\docker-dev.ps1 ps
+```
 
 ## Quality gates (wajib hijau sebelum merge)
 
 ```powershell
-composer format    # Pint
-composer analyse   # Larastan / PHPStan level 6
-composer test      # Pest
+.\scripts\docker-dev.ps1 format    # Pint
+.\scripts\docker-dev.ps1 analyse   # Larastan / PHPStan level 6
+.\scripts\docker-dev.ps1 test      # Pest
 ```
 
 CI: `.github/workflows/backend-ci.yml` (Pint → Larastan → Pest).
@@ -154,6 +284,10 @@ CI: `.github/workflows/backend-ci.yml` (Pint → Larastan → Pest).
 
 ## Catatan Windows
 
+- Environment utama adalah Docker (PHP 8.5). PHP lokal saat ini 8.4 dan **tidak boleh**
+  dipakai untuk `composer install`, test, atau quality gates proyek ini.
 - `laravel/horizon` ter-install tapi **tidak bisa jalan di Windows** (butuh ekstensi
-  `pcntl`/`posix`). Jalankan Horizon lewat Docker service `horizon` atau di Linux/CI.
-- `composer install` di Windows memakai `--ignore-platform-reqs` bila perlu.
+  `pcntl`/`posix`). Horizon hanya berjalan lewat Docker service `horizon` atau Linux/CI.
+- Gunakan `.\scripts\docker-dev.ps1` untuk seluruh command aplikasi dan dependency.
+- Jangan memakai `--ignore-platform-reqs` sebagai solusi permanen; itu menyembunyikan
+  ketidakcocokan PHP dan extension.

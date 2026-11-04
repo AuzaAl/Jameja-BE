@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Api\AreaController;
 use App\Http\Controllers\Api\Auth\ChangePasswordController;
 use App\Http\Controllers\Api\Auth\ForgotPasswordController;
 use App\Http\Controllers\Api\Auth\LoginController;
@@ -9,8 +10,13 @@ use App\Http\Controllers\Api\Auth\PinLoginController;
 use App\Http\Controllers\Api\Auth\ResetPasswordController;
 use App\Http\Controllers\Api\Auth\UnlockController;
 use App\Http\Controllers\Api\DiningTableController;
+use App\Http\Controllers\Api\DiningTableQrController;
+use App\Http\Controllers\Api\MenuCategoryController;
+use App\Http\Controllers\Api\MenuController;
 use App\Http\Controllers\Api\OutletController;
 use App\Http\Controllers\Api\SensitiveActionController;
+use App\Http\Controllers\Api\StaffUserController;
+use App\Http\Controllers\Api\StationController;
 use App\Http\Resources\UserResource;
 use App\Support\ApiResponse;
 use Illuminate\Http\Request;
@@ -45,8 +51,56 @@ Route::prefix('auth')->group(function () {
 Route::middleware(['auth:sanctum', 'session.unlocked', 'password.changed'])->group(function () {
     Route::get('/outlets', [OutletController::class, 'index']);
 
+    // Menu catalog is global across outlets ([06.1], [06.2], [06.3]).
+    Route::middleware('can:menu.view')->group(function () {
+        Route::get('/menu-categories', [MenuCategoryController::class, 'index']);
+        Route::get('/menu-categories/{category}', [MenuCategoryController::class, 'show']);
+        Route::get('/menus', [MenuController::class, 'index']);
+        Route::get('/menus/{menu}', [MenuController::class, 'show']);
+        Route::get('/stations', [StationController::class, 'index']);
+        Route::get('/stations/{station}', [StationController::class, 'show']);
+    });
+
+    Route::middleware('can:menu.manage')->group(function () {
+        Route::post('/menu-categories', [MenuCategoryController::class, 'store']);
+        Route::match(['put', 'patch'], '/menu-categories/{category}', [MenuCategoryController::class, 'update']);
+        Route::delete('/menu-categories/{category}', [MenuCategoryController::class, 'destroy']);
+
+        Route::post('/menus', [MenuController::class, 'store']);
+        Route::match(['put', 'patch'], '/menus/{menu}', [MenuController::class, 'update']);
+        Route::delete('/menus/{menu}', [MenuController::class, 'destroy']);
+
+        Route::put('/stations/{station}', [StationController::class, 'update']);
+
+        Route::post('/menus/{menu}/photo', [MenuController::class, 'storePhoto']);
+        Route::delete('/menus/{menu}/photo', [MenuController::class, 'destroyPhoto']);
+    });
+
     // Domain endpoints scoped to an outlet:
     Route::middleware('outlet.selected')->group(function () {
+        // Areas & tables ([06.6])
+        Route::middleware('can:tables.view')->group(function () {
+            Route::get('/areas', [AreaController::class, 'index']);
+            Route::get('/areas/{area}', [AreaController::class, 'show']);
+            Route::get('/tables', [DiningTableController::class, 'index']);
+            Route::get('/tables/{table}', [DiningTableController::class, 'show']);
+        });
+
+        Route::middleware('can:tables.manage')->group(function () {
+            Route::post('/areas', [AreaController::class, 'store']);
+            Route::match(['put', 'patch'], '/areas/{area}', [AreaController::class, 'update']);
+            Route::delete('/areas/{area}', [AreaController::class, 'destroy']);
+
+            Route::post('/tables', [DiningTableController::class, 'store']);
+            Route::match(['put', 'patch'], '/tables/{table}', [DiningTableController::class, 'update']);
+            Route::delete('/tables/{table}', [DiningTableController::class, 'destroy']);
+
+            // Table QR download/print ([06.7])
+            Route::get('/tables/{table}/qr', [DiningTableQrController::class, 'show']);
+            Route::get('/tables/{table}/qr.svg', [DiningTableQrController::class, 'download'])
+                ->name('tables.qr.download');
+        });
+
         // Table actions ([05.17])
         Route::post('/tables/{table}/close', [DiningTableController::class, 'close']);
 
@@ -54,6 +108,17 @@ Route::middleware(['auth:sanctum', 'session.unlocked', 'password.changed'])->gro
         Route::post('/actions/void', [SensitiveActionController::class, 'void']);
         Route::post('/actions/discount', [SensitiveActionController::class, 'discount']);
         Route::get('/audit/sensitive-actions', [SensitiveActionController::class, 'auditLog']);
+
+        // Staff accounts & role assignment ([06.10], [06.11])
+        Route::middleware('can:users.manage')->group(function () {
+            Route::get('/users/roles', [StaffUserController::class, 'roles']);
+            Route::get('/users', [StaffUserController::class, 'index']);
+            Route::post('/users', [StaffUserController::class, 'store']);
+            Route::get('/users/{user}', [StaffUserController::class, 'show']);
+            Route::match(['put', 'patch'], '/users/{user}', [StaffUserController::class, 'update']);
+            Route::put('/users/{user}/role', [StaffUserController::class, 'updateRole']);
+            Route::delete('/users/{user}', [StaffUserController::class, 'destroy']);
+        });
     });
 });
 

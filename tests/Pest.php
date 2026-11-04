@@ -1,5 +1,6 @@
 <?php
 
+use App\Models\Outlet;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -64,4 +65,25 @@ function loginTokenFor(TestCase $test, User $user, string $password = 'password'
     $response->assertOk();
 
     return (string) $response->json('data.token');
+}
+
+/**
+ * Create a Sanctum token that is already scoped to the given outlet.
+ */
+function outletTokenFor(User $user, Outlet $outlet): string
+{
+    $token = $user->createToken('pest');
+    $token->accessToken->forceFill(['outlet_id' => $outlet->getKey()])->save();
+
+    return $token->plainTextToken;
+}
+
+/**
+ * Send requests as the bearer token without leaking a cached auth guard.
+ */
+function withBearerToken(TestCase $test, string $token): TestCase
+{
+    app('auth')->forgetGuards();
+
+    return $test->withHeader('Authorization', 'Bearer '.$token);
 }

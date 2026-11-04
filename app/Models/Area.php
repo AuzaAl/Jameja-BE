@@ -9,6 +9,13 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
+/**
+ * @property int $id
+ * @property int $outlet_id
+ * @property string $name
+ * @property int $sort_order
+ * @property bool $is_active
+ */
 #[Fillable(['outlet_id', 'name', 'sort_order', 'is_active'])]
 class Area extends Model
 {

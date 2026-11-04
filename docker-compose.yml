@@ -1,7 +1,127 @@
-version: '3.8'
+name: jameja-be
+
+x-app: &app
+  build:
+    context: .
+    dockerfile: Dockerfile
+  image: jameja-be:local
+  working_dir: /var/www/html
+  env_file:
+    - .env
+  volumes:
+    - .:/var/www/html
+    - vendor:/var/www/html/vendor
+  environment: &app-environment
+    APP_ENV: local
+    APP_DEBUG: "true"
+    APP_URL: http://localhost:8000
+    FRONTEND_URL: http://localhost:3000
+
+    DB_CONNECTION: pgsql
+    DB_HOST: postgres
+    DB_PORT: "5432"
+    DB_DATABASE: jameja
+    DB_USERNAME: jameja
+    DB_PASSWORD: secret
+
+    CACHE_STORE: redis
+    SESSION_DRIVER: redis
+    QUEUE_CONNECTION: redis
+    REDIS_CLIENT: phpredis
+    REDIS_HOST: redis
+    REDIS_PORT: "6379"
+
+    BROADCAST_CONNECTION: reverb
+    REVERB_APP_ID: jameja-local
+    REVERB_APP_KEY: jameja-local-key-0123456789abcdef
+    REVERB_APP_SECRET: jameja-local-secret-0123456789abcdef
+    REVERB_HOST: reverb
+    REVERB_PORT: "8080"
+    REVERB_SCHEME: http
+    REVERB_SERVER_HOST: 0.0.0.0
+    REVERB_SERVER_PORT: "8080"
+
+    MAIL_MAILER: smtp
+    MAIL_HOST: mailpit
+    MAIL_PORT: "1025"
+    MAIL_FROM_ADDRESS: noreply@jameja.test
+    MAIL_FROM_NAME: JaMeja
+
+    TELESCOPE_ENABLED: "false"
+    PULSE_ENABLED: "false"
+    HORIZON_ENABLED: "true"
 
 services:
-  # PostgreSQL 18 for transactional data (ACID compliance)
+  init:
+    <<: *app
+    container_name: jameja-init
+    restart: "no"
+    command: >
+      sh -lc "
+      set -e;
+      if [ ! -f .env ]; then cp .env.example .env; fi;
+      grep -q '^APP_KEY=base64:' .env || php artisan key:generate --force;
+      composer install --no-interaction --prefer-dist --no-progress;
+      php artisan package:discover --ansi;
+      php artisan config:clear;
+      php artisan migrate --force;
+      php artisan db:seed --force;
+      "
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  app:
+    <<: *app
+    container_name: jameja-app
+    command: php artisan serve --host=0.0.0.0 --port=8000
+    ports:
+      - "8000:8000"
+    depends_on:
+      init:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      mailpit:
+        condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8000/api/health >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    restart: unless-stopped
+
+  horizon:
+    <<: *app
+    container_name: jameja-horizon
+    command: php artisan horizon
+    depends_on:
+      init:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  reverb:
+    <<: *app
+    container_name: jameja-reverb
+    command: php artisan reverb:start --host=0.0.0.0 --port=8080
+    ports:
+      - "8080:8080"
+    depends_on:
+      init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
   postgres:
     image: postgres:18
     container_name: jameja-postgres
@@ -12,14 +132,14 @@ services:
     ports:
       - "5432:5432"
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - pgdata:/var/lib/postgresql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U jameja"]
+      test: ["CMD-SHELL", "pg_isready -U jameja -d jameja"]
       interval: 10s
       timeout: 5s
-      retries: 5
+      retries: 10
+    restart: unless-stopped
 
-  # Redis 8.10 for cache, queue, and broadcasting
   redis:
     image: redis:8.10-alpine
     container_name: jameja-redis
@@ -32,65 +152,21 @@ services:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
       timeout: 5s
-      retries: 5
+      retries: 10
+    restart: unless-stopped
 
-  # Mailpit for development email testing
   mailpit:
     image: axllent/mailpit:latest
     container_name: jameja-mailpit
     ports:
-      - "1025:1025"  # SMTP
-      - "8025:8025"  # Web UI
+      - "1025:1025"
+      - "8025:8025"
     environment:
       MP_SMTP_AUTH_ACCEPT_ANY: 1
       MP_SMTP_AUTH_ALLOW_INSECURE: 1
-
-  # Laravel Reverb WebSocket server (realtime broadcasting)
-  reverb:
-    image: php:8.5-cli-alpine
-    container_name: jameja-reverb
-    depends_on:
-      - redis
-    environment:
-      REVERB_SERVER_HOST: 0.0.0.0
-      REVERB_SERVER_PORT: 8080
-      REVERB_APP_ID: ${REVERB_APP_ID:-537164}
-      REVERB_APP_KEY: ${REVERB_APP_KEY:-vylcd7sgcs4roggwflf6}
-      REVERB_APP_SECRET: ${REVERB_APP_SECRET:-31xe0l4sd7lbdt3tqotp}
-      REDIS_HOST: redis
-      REDIS_PORT: 6379
-    working_dir: /var/www/html
-    volumes:
-      - .:/var/www/html
-    command: sh -c "composer install --ignore-platform-reqs && php artisan reverb:start --host=0.0.0.0 --port=8080"
-    ports:
-      - "8080:8080"
-    restart: unless-stopped
-
-  # Laravel Horizon queue worker monitoring (Linux-only due to pcntl/posix)
-  horizon:
-    image: php:8.5-cli-alpine
-    container_name: jameja-horizon
-    depends_on:
-      - postgres
-      - redis
-    environment:
-      DB_CONNECTION: pgsql
-      DB_HOST: postgres
-      DB_PORT: 5432
-      DB_DATABASE: jameja
-      DB_USERNAME: jameja
-      DB_PASSWORD: secret
-      REDIS_HOST: redis
-      REDIS_PORT: 6379
-      QUEUE_CONNECTION: redis
-      CACHE_STORE: redis
-    working_dir: /var/www/html
-    volumes:
-      - .:/var/www/html
-    command: sh -c "composer install --ignore-platform-reqs && php artisan horizon"
     restart: unless-stopped
 
 volumes:
   pgdata:
   redisdata:
+  vendor:

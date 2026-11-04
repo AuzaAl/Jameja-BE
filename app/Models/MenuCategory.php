@@ -2,17 +2,34 @@
 
 namespace App\Models;
 
+use App\Enums\Station;
 use Database\Factories\MenuCategoryFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
-#[Fillable(['name', 'slug', 'sort_order', 'is_active'])]
+/**
+ * @property Station $station
+ */
+#[Fillable(['name', 'slug', 'sort_order', 'station', 'is_active'])]
 class MenuCategory extends Model
 {
     /** @use HasFactory<MenuCategoryFactory> */
     use HasFactory;
+
+    protected static function booted(): void
+    {
+        static::updated(function (MenuCategory $category): void {
+            if (! $category->wasChanged('station')) {
+                return;
+            }
+
+            Menu::query()
+                ->where('menu_category_id', $category->getKey())
+                ->update(['station' => $category->station->value]);
+        });
+    }
 
     /**
      * @return HasMany<Menu, $this>
@@ -29,6 +46,7 @@ class MenuCategory extends Model
     {
         return [
             'sort_order' => 'integer',
+            'station' => Station::class,
             'is_active' => 'boolean',
         ];
     }
