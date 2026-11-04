@@ -24,8 +24,14 @@ use Spatie\Activitylog\Support\LogOptions;
  * @property string $code Kode unik pesanan, e.g. ORD-20261103-0001
  * @property OrderStatus $status
  * @property PaymentStatus $payment_status
- * @property int $subtotal Total sebelum diskon (rupiah)
+ * @property int $subtotal Total item sebelum diskon (rupiah)
  * @property int $discount_amount Jumlah diskon (rupiah)
+ * @property string $service_charge_percent Snapshot persentase service charge
+ * @property int $service_charge_amount Nominal service charge (rupiah)
+ * @property string $tax_percent Snapshot persentase pajak
+ * @property int $tax_amount Nominal pajak (rupiah)
+ * @property int $rounding_increment Snapshot kelipatan pembulatan (rupiah)
+ * @property int $rounding_amount Selisih pembulatan (rupiah, bisa negatif)
  * @property int $total_amount Total akhir (rupiah)
  * @property string|null $notes
  * @property Carbon|null $closed_at
@@ -46,6 +52,12 @@ use Spatie\Activitylog\Support\LogOptions;
     'payment_status',
     'subtotal',
     'discount_amount',
+    'service_charge_percent',
+    'service_charge_amount',
+    'tax_percent',
+    'tax_amount',
+    'rounding_increment',
+    'rounding_amount',
     'total_amount',
     'notes',
 ])]
@@ -60,7 +72,16 @@ class Order extends Model
     public function getActivitylogOptions(): LogOptions
     {
         return LogOptions::defaults()
-            ->logOnly(['status', 'payment_status', 'discount_amount', 'total_amount'])
+            ->logOnly([
+                'status',
+                'payment_status',
+                'subtotal',
+                'discount_amount',
+                'service_charge_amount',
+                'tax_amount',
+                'rounding_amount',
+                'total_amount',
+            ])
             ->logOnlyDirty()
             ->dontLogEmptyChanges();
     }
@@ -132,11 +153,42 @@ class Order extends Model
     }
 
     /**
-     * Hitung ulang total_amount dari subtotal dan discount_amount.
+     * Hitung service charge, pajak, pembulatan, dan total akhir dari snapshot
+     * tarif operasional yang tersimpan pada order.
      */
     public function recalculate(): void
     {
-        $this->total_amount = max(0, $this->subtotal - $this->discount_amount);
+        $discountedSubtotal = max(0, (int) $this->subtotal - (int) $this->discount_amount);
+        $serviceCharge = $this->percentageOf($discountedSubtotal, (float) $this->service_charge_percent);
+        $taxableAmount = $discountedSubtotal + $serviceCharge;
+        $tax = $this->percentageOf($taxableAmount, (float) $this->tax_percent);
+        $beforeRounding = $taxableAmount + $tax;
+        $total = $this->roundToIncrement($beforeRounding, (int) $this->rounding_increment);
+
+        $this->service_charge_amount = $serviceCharge;
+        $this->tax_amount = $tax;
+        $this->rounding_amount = $total - $beforeRounding;
+        $this->total_amount = $total;
+    }
+
+    private function percentageOf(int $amount, float $percent): int
+    {
+        if ($amount <= 0 || $percent <= 0) {
+            return 0;
+        }
+
+        return (int) round($amount * $percent / 100, 0, PHP_ROUND_HALF_UP);
+    }
+
+    private function roundToIncrement(int $amount, int $increment): int
+    {
+        if ($increment <= 0) {
+            return max(0, $amount);
+        }
+
+        $rounded = intdiv($amount + intdiv($increment, 2), $increment) * $increment;
+
+        return max(0, $rounded);
     }
 
     // ─── Casts ────────────────────────────────────────────────────────────────
@@ -152,6 +204,12 @@ class Order extends Model
             'closed_at' => 'datetime',
             'subtotal' => 'integer',
             'discount_amount' => 'integer',
+            'service_charge_percent' => 'decimal:2',
+            'service_charge_amount' => 'integer',
+            'tax_percent' => 'decimal:2',
+            'tax_amount' => 'integer',
+            'rounding_increment' => 'integer',
+            'rounding_amount' => 'integer',
             'total_amount' => 'integer',
         ];
     }

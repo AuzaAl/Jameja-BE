@@ -7,6 +7,7 @@ use App\Enums\OrderStatus;
 use App\Enums\PaymentStatus;
 use App\Events\TableStatusChanged;
 use App\Models\DiningTable;
+use App\Models\OperationalSetting;
 use App\Models\Order;
 use App\Models\User;
 use App\Support\OrderCode;
@@ -45,6 +46,8 @@ final class TableSessionService
                 ));
             }
 
+            $settings = OperationalSetting::forOutlet((int) $locked->outlet_id);
+
             $order = Order::query()->create([
                 'outlet_id' => $locked->outlet_id,
                 'dining_table_id' => $locked->getKey(),
@@ -55,6 +58,7 @@ final class TableSessionService
                 'payment_status' => PaymentStatus::Unpaid,
                 'subtotal' => 0,
                 'discount_amount' => 0,
+                ...$settings->snapshot(),
                 'total_amount' => 0,
                 'notes' => $notes,
             ]);
@@ -80,7 +84,7 @@ final class TableSessionService
             /** @var Order|null $session */
             $session = $locked->activeOrder()->lockForUpdate()->first();
 
-            if ($session !== null && ! $session->payment_status->isSettled()) {
+            if ($session !== null && $session->payment_status !== PaymentStatus::Paid) {
                 abort(Response::HTTP_CONFLICT, 'Pembayaran sesi meja belum lunas.');
             }
 

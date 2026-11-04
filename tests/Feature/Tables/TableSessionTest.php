@@ -151,6 +151,27 @@ it('blocks closing a table while the session is unpaid ([07.2])', function () {
         ->and($session->fresh()?->status)->toBe(OrderStatus::New);
 });
 
+it('blocks closing a refunded session until the order is cancelled ([10.12])', function () {
+    $table = DiningTable::factory()->for($this->outlet)->create([
+        'status' => DiningTableStatus::Payment,
+    ]);
+
+    $session = Order::factory()
+        ->for($this->outlet)
+        ->for($table, 'diningTable')
+        ->for($this->kasir, 'openedBy')
+        ->served()
+        ->create(['payment_status' => PaymentStatus::Refunded]);
+
+    withBearerToken($this, $this->kasirToken)
+        ->postJson('/api/tables/'.$table->id.'/close')
+        ->assertStatus(409);
+
+    expect($table->fresh()?->status)->toBe(DiningTableStatus::Payment)
+        ->and($session->fresh()?->status)->toBe(OrderStatus::Served)
+        ->and($session->fresh()?->payment_status)->toBe(PaymentStatus::Refunded);
+});
+
 it('enforces the table status flow and payment permission ([07.4])', function () {
     Event::fake([TableStatusChanged::class]);
 

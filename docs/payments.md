@@ -80,6 +80,11 @@ Status lokal dapat dibaca lewat `GET /api/orders/{order}/payments`.
 Perubahan status pembayaran juga dikirim realtime sebagai `payment.status.changed`
 ke channel `outlet.{id}.orders` dan `outlet.{id}.tables`.
 
+Saat QRIS berubah menjadi `paid`, kasir menerima event tambahan
+`cashier.payment.received` di channel `outlet.{id}.cashier` ([10.14]). Event hanya
+dikirim sekali untuk transisi nyata ke `paid`; callback duplikat tidak mengirim
+notifikasi ulang.
+
 ## Alur status
 
 ```text

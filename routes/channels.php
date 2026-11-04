@@ -30,3 +30,8 @@ Broadcast::channel(RealtimeChannels::ORDERS, function (User $user, int|string $o
     return $user->hasAnyRole([Role::Admin->value, Role::Kasir->value, Role::Waiter->value])
         && $user->canAccessOutlet((int) $outletId);
 }, $channelOptions);
+
+Broadcast::channel(RealtimeChannels::CASHIER, function (User $user, int|string $outletId): bool {
+    return $user->hasAnyRole([Role::Admin->value, Role::Kasir->value])
+        && $user->canAccessOutlet((int) $outletId);
+}, $channelOptions);

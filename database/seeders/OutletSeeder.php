@@ -5,6 +5,7 @@ namespace Database\Seeders;
 use App\Enums\DiningTableStatus;
 use App\Models\Area;
 use App\Models\DiningTable;
+use App\Models\OperationalSetting;
 use App\Models\Outlet;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Str;
@@ -41,6 +42,15 @@ class OutletSeeder extends Seeder
                     'phone' => $outletData['phone'],
                     'timezone' => 'Asia/Jakarta',
                     'is_active' => true,
+                ],
+            );
+
+            OperationalSetting::query()->firstOrCreate(
+                ['outlet_id' => $outlet->getKey()],
+                [
+                    'tax_percent' => 0,
+                    'service_charge_percent' => 0,
+                    'rounding_increment' => 0,
                 ],
             );
 

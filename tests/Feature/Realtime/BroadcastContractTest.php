@@ -4,6 +4,7 @@ use App\Enums\DiningTableStatus;
 use App\Enums\OrderStatus;
 use App\Enums\PaymentStatus;
 use App\Enums\Station;
+use App\Events\CashierPaymentReceived;
 use App\Events\OrderStatusChanged;
 use App\Events\OrderSubmitted;
 use App\Events\PaymentStatusChanged;
@@ -29,8 +30,11 @@ it('uses the canonical realtime channel names', function () {
 
     expect(RealtimeChannels::orders(1))->toBe('outlet.1.orders')
         ->and(RealtimeChannels::tables(1))->toBe('outlet.1.tables')
+        ->and(RealtimeChannels::cashier(1))->toBe('outlet.1.cashier')
         ->and(RealtimeChannels::station(1, Station::Kitchen))->toBe('outlet.1.kds.kitchen')
         ->and(RealtimeChannels::station(1, Station::Bar))->toBe('outlet.1.kds.bar')
+        ->and((new CashierPaymentReceived($order, new Payment))->broadcastOn()[0]->name)
+        ->toBe('private-outlet.1.cashier')
         ->and((new OrderSubmitted($order))->broadcastOn()[0]->name)->toBe('private-outlet.1.orders')
         ->and((new StationOrderTicket($order, Station::Kitchen, []))->broadcastOn()[0]->name)
         ->toBe('private-outlet.1.kds.kitchen')
@@ -60,6 +64,7 @@ it('queues every realtime event on the realtime queue', function () {
         new OrderStatusChanged($order, OrderStatus::New),
         new TableStatusChanged($table, DiningTableStatus::Available),
         new PaymentStatusChanged($order, new Payment, PaymentStatus::Pending, PaymentStatus::Paid),
+        new CashierPaymentReceived($order, new Payment),
     ];
 
     foreach ($events as $event) {

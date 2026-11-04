@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 #[Fillable(['name', 'slug', 'address', 'phone', 'timezone', 'is_active'])]
 class Outlet extends Model
@@ -44,6 +45,14 @@ class Outlet extends Model
     public function orders(): HasMany
     {
         return $this->hasMany(Order::class);
+    }
+
+    /**
+     * @return HasOne<OperationalSetting, $this>
+     */
+    public function operationalSetting(): HasOne
+    {
+        return $this->hasOne(OperationalSetting::class);
     }
 
     /**

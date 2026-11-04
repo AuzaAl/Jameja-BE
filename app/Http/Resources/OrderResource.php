@@ -27,6 +27,12 @@ class OrderResource extends JsonResource
             'payment_status_label' => $this->payment_status->label(),
             'subtotal' => $this->subtotal,
             'discount_amount' => $this->discount_amount,
+            'service_charge_percent' => (float) $this->service_charge_percent,
+            'service_charge_amount' => $this->service_charge_amount,
+            'tax_percent' => (float) $this->tax_percent,
+            'tax_amount' => $this->tax_amount,
+            'rounding_increment' => $this->rounding_increment,
+            'rounding_amount' => $this->rounding_amount,
             'total_amount' => $this->total_amount,
             'notes' => $this->notes,
             'items' => $this->whenLoaded(

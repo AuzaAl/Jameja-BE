@@ -4,6 +4,7 @@ use App\Enums\DiningTableStatus;
 use App\Enums\OrderStatus;
 use App\Enums\PaymentStatus;
 use App\Enums\Role as RoleEnum;
+use App\Events\CashierPaymentReceived;
 use App\Models\DiningTable;
 use App\Models\Order;
 use App\Models\Outlet;
@@ -12,6 +13,7 @@ use App\Models\User;
 use Database\Seeders\RoleSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use Spatie\Activitylog\Models\Activity;
 
@@ -575,6 +577,87 @@ it('accepts a signed settlement callback as the only source of PAID ([10.3], [10
 
     expect(Payment::query()->count())->toBe(1)
         ->and(DB::table('payment_webhook_events')->count())->toBe(1);
+});
+
+it('notifies the cashier once after a customer completes QRIS payment ([10.14])', function () {
+    Event::fake([CashierPaymentReceived::class]);
+
+    $payment = Payment::factory()->for($this->order)->create([
+        'provider_order_id' => $this->order->code.'-01',
+        'amount' => 75_000,
+        'status' => PaymentStatus::Pending,
+    ]);
+
+    $this->order->forceFill(['payment_status' => PaymentStatus::Pending])->save();
+
+    $pending = midtransWebhookPayload(
+        providerOrderId: $payment->provider_order_id,
+        grossAmount: '75000.00',
+        transactionStatus: 'pending',
+        providerTransactionId: 'midtrans-txn-1',
+    );
+
+    $this->postJson('/api/webhooks/payment', $pending)->assertOk();
+
+    Event::assertNotDispatched(CashierPaymentReceived::class);
+
+    $settlement = midtransWebhookPayload(
+        providerOrderId: $payment->provider_order_id,
+        grossAmount: '75000.00',
+        transactionStatus: 'settlement',
+        providerTransactionId: 'midtrans-txn-1',
+    );
+
+    $this->postJson('/api/webhooks/payment', $settlement)
+        ->assertOk()
+        ->assertJsonPath('data.changed', true);
+
+    Event::assertDispatchedTimes(CashierPaymentReceived::class, 1);
+    Event::assertDispatched(
+        CashierPaymentReceived::class,
+        fn (CashierPaymentReceived $event): bool => $event->order->is($this->order)
+            && $event->payment->is($payment)
+            && $event->broadcastAs() === 'cashier.payment.received'
+            && $event->broadcastWith()['table']['id'] === $this->table->id
+            && $event->broadcastWith()['payment']['amount'] === 75_000,
+    );
+
+    $this->postJson('/api/webhooks/payment', $settlement)
+        ->assertOk()
+        ->assertJsonPath('data.duplicate', true);
+
+    Event::assertDispatchedTimes(CashierPaymentReceived::class, 1);
+});
+
+it('closes the table only after verified payment and returns it to available ([10.12])', function () {
+    $payment = Payment::factory()->for($this->order)->create([
+        'provider_order_id' => $this->order->code.'-01',
+        'amount' => 75_000,
+        'status' => PaymentStatus::Pending,
+    ]);
+
+    $this->order->forceFill(['payment_status' => PaymentStatus::Pending])->save();
+
+    $payload = midtransWebhookPayload(
+        providerOrderId: $payment->provider_order_id,
+        grossAmount: '75000.00',
+        transactionStatus: 'settlement',
+        providerTransactionId: 'midtrans-txn-1',
+    );
+
+    $this->postJson('/api/webhooks/payment', $payload)->assertOk();
+
+    withBearerToken($this, $this->kasirToken)
+        ->postJson('/api/tables/'.$this->table->id.'/close', ['reason' => 'Pembayaran QRIS lunas'])
+        ->assertOk()
+        ->assertJsonPath('data.table.status', DiningTableStatus::Available->value)
+        ->assertJsonPath('data.session.status', OrderStatus::Paid->value);
+
+    expect($this->order->fresh()?->status)->toBe(OrderStatus::Paid)
+        ->and($this->order->fresh()?->payment_status)->toBe(PaymentStatus::Paid)
+        ->and($this->order->fresh()?->closed_at)->not->toBeNull()
+        ->and($this->table->fresh()?->status)->toBe(DiningTableStatus::Available)
+        ->and($this->table->fresh()?->activeOrder()->exists())->toBeFalse();
 });
 
 it('records a failed callback idempotently and keeps the table active ([10.4], [10.5])', function () {

@@ -13,6 +13,7 @@ use App\Http\Controllers\Api\DiningTableController;
 use App\Http\Controllers\Api\DiningTableQrController;
 use App\Http\Controllers\Api\MenuCategoryController;
 use App\Http\Controllers\Api\MenuController;
+use App\Http\Controllers\Api\OperationalSettingController;
 use App\Http\Controllers\Api\OrderController;
 use App\Http\Controllers\Api\OutletController;
 use App\Http\Controllers\Api\PaymentController;
@@ -128,6 +129,12 @@ Route::middleware(['auth:sanctum', 'session.unlocked', 'password.changed'])->gro
             ->middleware(['can:payments.process', 'idempotency']);
         Route::post('/orders/{order}/payments/refund', [PaymentController::class, 'refund'])
             ->middleware(['can:payments.refund', 'idempotency']);
+
+        // Operational tax, service charge, and rounding settings ([10.11]).
+        Route::middleware('can:outlets.manage')->group(function () {
+            Route::get('/settings/operational', [OperationalSettingController::class, 'show']);
+            Route::put('/settings/operational', [OperationalSettingController::class, 'update']);
+        });
 
         Route::patch('/orders/{order}/status', [OrderController::class, 'updateStatus']);
         Route::post('/orders/{order}/cancel', [OrderController::class, 'cancel'])

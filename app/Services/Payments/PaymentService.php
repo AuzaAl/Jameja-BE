@@ -4,6 +4,7 @@ namespace App\Services\Payments;
 
 use App\Contracts\Payments\PaymentGateway;
 use App\Enums\PaymentStatus;
+use App\Events\CashierPaymentReceived;
 use App\Events\PaymentStatusChanged;
 use App\Exceptions\Payments\InvalidPaymentNotificationException;
 use App\Exceptions\Payments\PaymentGatewayException;
@@ -546,6 +547,10 @@ final class PaymentService
         $order->forceFill(['payment_status' => $target])->save();
 
         event(new PaymentStatusChanged($order, $payment, $previousStatus, $target));
+
+        if ($target === PaymentStatus::Paid && $payment->method === 'qris') {
+            event(new CashierPaymentReceived($order, $payment));
+        }
 
         return true;
     }

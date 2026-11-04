@@ -19,6 +19,8 @@ final class RealtimeChannels
 
     public const TABLES = 'outlet.{outletId}.tables';
 
+    public const CASHIER = 'outlet.{outletId}.cashier';
+
     public static function orders(int $outletId): string
     {
         return 'outlet.'.$outletId.'.orders';
@@ -40,5 +42,10 @@ final class RealtimeChannels
     public static function tables(int $outletId): string
     {
         return 'outlet.'.$outletId.'.tables';
+    }
+
+    public static function cashier(int $outletId): string
+    {
+        return 'outlet.'.$outletId.'.cashier';
     }
 }

@@ -12,6 +12,7 @@ use App\Events\TableStatusChanged;
 use App\Jobs\PrintStationTicket;
 use App\Models\DiningTable;
 use App\Models\Menu;
+use App\Models\OperationalSetting;
 use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\User;
@@ -54,6 +55,8 @@ final class OrderService
                 ));
             }
 
+            $settings = OperationalSetting::forOutlet((int) $lockedTable->outlet_id);
+
             $order = Order::query()->create([
                 'outlet_id' => $lockedTable->outlet_id,
                 'dining_table_id' => $lockedTable->getKey(),
@@ -64,6 +67,7 @@ final class OrderService
                 'payment_status' => PaymentStatus::Unpaid,
                 'subtotal' => 0,
                 'discount_amount' => 0,
+                ...$settings->snapshot(),
                 'total_amount' => 0,
                 'notes' => $notes,
             ]);
@@ -239,12 +243,9 @@ final class OrderService
 
     private function recalculate(Order $order): void
     {
-        $subtotal = (int) $order->items()->sum('line_total');
-
-        $order->forceFill([
-            'subtotal' => $subtotal,
-            'total_amount' => max(0, $subtotal - $order->discount_amount),
-        ])->save();
+        $order->subtotal = (int) $order->items()->sum('line_total');
+        $order->recalculate();
+        $order->save();
     }
 
     /**

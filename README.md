@@ -127,6 +127,7 @@ Channel realtime private (Reverb) — semua juga mengecek akses outlet:
 | `outlet.{id}.kds.bar` | admin, bar |
 | `outlet.{id}.tables` | admin, kasir, waiter |
 | `outlet.{id}.orders` | admin, kasir, waiter |
+| `outlet.{id}.cashier` | admin, kasir |
 
 `/broadcasting/auth` memakai `web` + `auth:sanctum` + lock/password middleware.
 Token Echo dikirim lewat header `Authorization: Bearer ...`; SPA memakai cookie
@@ -234,8 +235,10 @@ Endpoint status hanya menerima perpindahan tengah; `occupied` dibuat lewat endpo
 buka meja dan `available` lewat endpoint tutup meja. Perpindahan yang melompat atau
 mundur ditolak (`409`). Transisi ke `payment` memerlukan permission `payments.process`.
 
-Tutup meja menolak sesi yang belum lunas (`409`). Setelah lunas, order aktif ditandai
-`paid`, `closed_at`/`closed_by` diisi, lalu meja kembali `available`.
+Tutup meja menolak sesi yang belum berstatus pembayaran `paid` (`409`). Setelah
+lunas, order aktif ditandai `paid`, `closed_at`/`closed_by` diisi, lalu meja
+kembali `available` ([10.12]). Order yang direfund tidak dapat ditutup sebagai
+lunas; batalkan order tersebut agar meja kembali tersedia.
 
 Set `TABLE_AUTO_OPEN_SESSION_ON_QR=true` agar `POST /api/qr/{token}/session` membuat
 sesi otomatis saat QR pertama dipakai (tanpa staff). Jika opsi nonaktif, endpoint
@@ -276,8 +279,38 @@ pelaku, alasan, dan waktu di Activitylog (`sensitive_action`, `action_type=cance
 
 Event realtime: `order.submitted` ke `outlet.{id}.orders`, `order.ticket.created` ke
 `outlet.{id}.kds.kitchen` / `outlet.{id}.kds.bar`, `order.status.changed` ke POS
-serta KDS station terkait, dan `payment.status.changed` ke POS serta layar meja.
-Semuanya dikirim lewat queue `realtime` melalui Horizon.
+serta KDS station terkait, `payment.status.changed` ke POS serta layar meja, dan
+`cashier.payment.received` ke channel kasir saat QRIS lunas. Semuanya dikirim lewat
+queue `realtime` melalui Horizon.
+
+## Pajak, service charge & pembulatan
+
+Pengaturan operasional disimpan per outlet dan hanya dapat diubah admin dengan
+permission `outlets.manage`. Tarif disalin sebagai snapshot ke setiap order baru,
+sehingga perubahan pengaturan tidak mengubah total sesi yang sedang berjalan
+([10.11]).
+
+| Method | Endpoint | Permission | Keterangan |
+|---|---|---|---|
+| GET | `/api/settings/operational` | `outlets.manage` | Baca tarif outlet aktif |
+| PUT | `/api/settings/operational` | `outlets.manage` | Ubah pajak, service charge, pembulatan |
+
+Payload: `tax_percent`, `service_charge_percent` (0–100), dan `rounding_increment`
+(0–10000 rupiah; `0` berarti tanpa pembulatan). Rumus perhitungan:
+
+```text
+dasar      = max(0, subtotal - diskon)
+service    = bulatkan(dasar * service_charge_percent / 100)
+pajak      = bulatkan((dasar + service) * tax_percent / 100)
+sebelum    = dasar + service + pajak
+total      = pembulatan terdekat dari sebelum ke kelipatan rounding_increment
+rounding   = total - sebelum
+```
+
+Respons order menyertakan `service_charge_percent`, `service_charge_amount`,
+`tax_percent`, `tax_amount`, `rounding_increment`, dan `rounding_amount`
+(`rounding_amount` bisa negatif bila dibulatkan ke bawah). Pajak dihitung setelah
+service charge, dan seluruh nominal disimpan sebagai integer rupiah.
 
 ## Pembayaran QRIS
 
@@ -301,7 +334,9 @@ dan pembayaran tetap `paid`. Refund dicatat di Activitylog, dan order yang sudah
 direfund boleh dibatalkan.
 
 Perubahan status pembayaran dikirim realtime sebagai `payment.status.changed` ke
-channel `outlet.{id}.orders` dan `outlet.{id}.tables`.
+channel `outlet.{id}.orders` dan `outlet.{id}.tables`. Saat pelanggan menyelesaikan
+QRIS, kasir juga menerima `cashier.payment.received` di channel
+`outlet.{id}.cashier` ([10.14]).
 
 Konfigurasi ada di `config/payment.php` dan `.env.example` (`MIDTRANS_*`). Detail
 alur status, signature, dan idempotensi ada di [docs/payments.md](docs/payments.md).
@@ -311,8 +346,12 @@ alur status, signature, dan idempotensi ada di [docs/payments.md](docs/payments.
 Jika `PRINT_AGENT_ENABLED=true`, tiket dapur/bar dimasukkan ke queue `printing` dan
 dikirim worker ke print agent secara HTTP. Request order tidak menunggu printer.
 Agent dapat dilindungi `PRINT_AGENT_TOKEN`; dari Docker gunakan URL
-`host.docker.internal`. Kontrak agent, payload, retry, dan konfigurasi ada di
-[docs/printing.md](docs/printing.md).
+`host.docker.internal`.
+
+Kerangka struk pembayaran (`PrintReceipt` dan `ReceiptPrinter`) sudah disiapkan,
+tetapi belum di-dispatch oleh alur pembayaran dan masih dimatikan lewat
+`PRINT_RECEIPT_ENABLED=false` ([10.13]). Kontrak agent, payload, retry, dan
+konfigurasi ada di [docs/printing.md](docs/printing.md).
 
 ## Cara jalan (Docker — full stack)
 

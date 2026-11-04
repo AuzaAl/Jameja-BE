@@ -25,6 +25,7 @@ broadcast diproses lewat queue `realtime`, bukan langsung dari request API ([09.
 | `private-outlet.{outletId}.kds.kitchen` | `outlet.{outletId}.kds.kitchen` | admin, kitchen | `order.ticket.created`, `order.status.changed` |
 | `private-outlet.{outletId}.kds.bar` | `outlet.{outletId}.kds.bar` | admin, bar | `order.ticket.created`, `order.status.changed` |
 | `private-outlet.{outletId}.tables` | `outlet.{outletId}.tables` | admin, kasir, waiter | `table.status.changed`, `payment.status.changed` |
+| `private-outlet.{outletId}.cashier` | `outlet.{outletId}.cashier` | admin, kasir | `cashier.payment.received` |
 
 Catatan meja: perubahan satu meja disiarkan ke channel tabel outlet
 (`outlet.{outletId}.tables`). Frontend memakai `table.id` di payload untuk
@@ -186,6 +187,44 @@ Channel:
   "previous_status_label": "Menunggu Konfirmasi",
   "status": "paid",
   "status_label": "Lunas"
+}
+```
+
+### `cashier.payment.received`
+
+Dikirim saat pelanggan menyelesaikan pembayaran QRIS dan status order berubah
+menjadi `paid` ([10.14]). Event ini khusus channel kasir, terpisah dari
+`payment.status.changed`, agar POS dapat menampilkan notifikasi meja yang sudah
+lunas. Callback duplikat dan rekonsiliasi yang tidak mengubah status tidak
+mengirim notifikasi ulang.
+
+Channel: `outlet.{outletId}.cashier`
+
+```json
+{
+  "order": {
+    "id": 42,
+    "code": "ORD-20261104-0001",
+    "payment_status": "paid",
+    "payment_status_label": "Lunas",
+    "total_amount": 85000
+  },
+  "payment": {
+    "id": 9,
+    "order_id": 42,
+    "method": "qris",
+    "status": "paid",
+    "status_label": "Lunas",
+    "amount": 85000,
+    "paid_at": "2026-11-04T10:01:00+07:00"
+  },
+  "table": {
+    "id": 7,
+    "code": "T007",
+    "name": "Meja 7"
+  },
+  "message": "Pembayaran QRIS untuk Meja 7 sudah lunas.",
+  "occurred_at": "2026-11-04T10:01:00+07:00"
 }
 ```
 

@@ -24,6 +24,8 @@ PRINT_AGENT_URL=http://host.docker.internal:8080
 PRINT_AGENT_TOKEN=ganti-dengan-token-agent
 PRINT_AGENT_TIMEOUT=10
 PRINT_QUEUE=printing
+PRINT_RECEIPT_ENABLED=false
+PRINT_RECEIPT_TEMPLATE=default_receipt.blade.php
 PRINT_KITCHEN_TICKET_TEMPLATE=default_kitchen_ticket.blade.php
 # PRINT_STATION_TICKET_TEMPLATE=default_kitchen_ticket.blade.php
 PRINTER_TYPE=ESC_POS
@@ -99,6 +101,16 @@ Contoh payload:
 
 ## Struk pembayaran
 
-Template `PRINT_RECEIPT_TEMPLATE` disiapkan untuk struk pembayaran. Alur pembayaran
-belum memicu job struk; saat endpoint pembayaran ditambahkan, gunakan queue
-`printing` yang sama agar perilakunya konsisten.
+Kerangka struk pembayaran sudah disiapkan ([10.13]):
+
+- `App\Jobs\PrintReceipt` — job queue `printing`, retry/backoff sama seperti tiket station.
+- `App\Services\Printing\ReceiptPrinter` — menyusun payload `type: receipt` dan mengirim
+  ke print agent dengan `Idempotency-Key` per order/payment.
+- `PRINT_RECEIPT_TEMPLATE` — nama template yang dikirim ke agent.
+- `PRINT_RECEIPT_ENABLED` — default `false`; harus tetap mati sampai integrasi cetak
+  otomatis diaktifkan.
+
+Job struk **belum di-dispatch** oleh alur pembayaran mana pun. Saat implementasi
+cetak otomatis dilakukan, dispatch job setelah pembayaran tervalidasi menjadi `paid`
+dan gunakan queue `printing` yang sama. Payload memuat rincian order, item, service
+charge, pajak, pembulatan, dan data pembayaran.

@@ -15,6 +15,8 @@ return [
 
     'enabled' => (bool) env('PRINT_AGENT_ENABLED', false),
 
+    'receipts_enabled' => (bool) env('PRINT_RECEIPT_ENABLED', false),
+
     'queue' => env('PRINT_QUEUE', 'printing'),
 
     'agent_url' => env('PRINT_AGENT_URL', 'http://localhost:8080'),
