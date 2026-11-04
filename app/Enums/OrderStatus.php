@@ -5,7 +5,7 @@ namespace App\Enums;
 enum OrderStatus: string
 {
     /** Pesanan baru dibuat, belum ada item yang diproses. */
-    case Pending = 'pending';
+    case New = 'new';
 
     /** Setidaknya satu item sedang disiapkan di dapur/bar. */
     case Preparing = 'preparing';
@@ -25,13 +25,39 @@ enum OrderStatus: string
     public function label(): string
     {
         return match ($this) {
-            self::Pending => 'Menunggu',
+            self::New => 'Pesanan Baru',
             self::Preparing => 'Sedang Disiapkan',
             self::Ready => 'Siap Disajikan',
             self::Served => 'Sudah Disajikan',
             self::Paid => 'Selesai / Dibayar',
             self::Cancelled => 'Dibatalkan',
         };
+    }
+
+    /**
+     * Status berikutnya yang sah untuk alur operasional order ([08.7]).
+     *
+     * @return array<int, self>
+     */
+    public function nextStatuses(): array
+    {
+        return match ($this) {
+            self::New => [self::Preparing, self::Cancelled],
+            self::Preparing => [self::Ready, self::Cancelled],
+            self::Ready => [self::Served, self::Cancelled],
+            self::Served => [self::Paid, self::Cancelled],
+            self::Paid, self::Cancelled => [],
+        };
+    }
+
+    public function canTransitionTo(self $target): bool
+    {
+        return in_array($target, $this->nextStatuses(), true);
+    }
+
+    public function canBeCancelled(): bool
+    {
+        return in_array($this, [self::New, self::Preparing, self::Ready, self::Served], true);
     }
 
     /**
@@ -43,7 +69,7 @@ enum OrderStatus: string
     public static function activeValues(): array
     {
         return [
-            self::Pending->value,
+            self::New->value,
             self::Preparing->value,
             self::Ready->value,
             self::Served->value,

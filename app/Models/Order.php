@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Spatie\Activitylog\Models\Concerns\LogsActivity;
 use Spatie\Activitylog\Support\LogOptions;
 
@@ -17,7 +18,9 @@ use Spatie\Activitylog\Support\LogOptions;
  * @property int $id
  * @property int $outlet_id
  * @property int $dining_table_id
- * @property int $opened_by User (kasir/waiter) yang membuka sesi meja
+ * @property int|null $opened_by User (kasir/waiter) yang membuka sesi meja
+ * @property string $opened_via Sumber sesi: staff atau qr
+ * @property int|null $closed_by User yang menutup sesi meja
  * @property string $code Kode unik pesanan, e.g. ORD-20261103-0001
  * @property OrderStatus $status
  * @property PaymentStatus $payment_status
@@ -25,6 +28,7 @@ use Spatie\Activitylog\Support\LogOptions;
  * @property int $discount_amount Jumlah diskon (rupiah)
  * @property int $total_amount Total akhir (rupiah)
  * @property string|null $notes
+ * @property Carbon|null $closed_at
  * @property Carbon $created_at
  * @property Carbon $updated_at
  *
@@ -34,6 +38,9 @@ use Spatie\Activitylog\Support\LogOptions;
     'outlet_id',
     'dining_table_id',
     'opened_by',
+    'opened_via',
+    'closed_by',
+    'closed_at',
     'code',
     'status',
     'payment_status',
@@ -86,6 +93,24 @@ class Order extends Model
         return $this->belongsTo(User::class, 'opened_by');
     }
 
+    /**
+     * Staff yang menutup sesi meja ini.
+     *
+     * @return BelongsTo<User, $this>
+     */
+    public function closedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'closed_by');
+    }
+
+    /**
+     * @return HasMany<OrderItem, $this>
+     */
+    public function items(): HasMany
+    {
+        return $this->hasMany(OrderItem::class);
+    }
+
     // ─── Helpers ──────────────────────────────────────────────────────────────
 
     /**
@@ -114,6 +139,7 @@ class Order extends Model
         return [
             'status' => OrderStatus::class,
             'payment_status' => PaymentStatus::class,
+            'closed_at' => 'datetime',
             'subtotal' => 'integer',
             'discount_amount' => 'integer',
             'total_amount' => 'integer',

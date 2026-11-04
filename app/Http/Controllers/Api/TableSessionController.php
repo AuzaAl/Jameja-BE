@@ -1,0 +1,169 @@
+<?php
+
+namespace App\Http\Controllers\Api;
+
+use App\Enums\DiningTableStatus;
+use App\Enums\Permission;
+use App\Http\Resources\DiningTableResource;
+use App\Http\Resources\OrderResource;
+use App\Models\DiningTable;
+use App\Models\Order;
+use App\Services\Audit\SensitiveActionLogger;
+use App\Services\Tables\TableSessionService;
+use App\Support\ApiResponse;
+use App\Support\OutletContext;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
+
+class TableSessionController
+{
+    public function open(
+        Request $request,
+        DiningTable $table,
+        OutletContext $outletContext,
+        TableSessionService $sessions,
+    ): JsonResponse {
+        $outletId = $outletContext->id($request);
+
+        if ($outletId === null) {
+            return ApiResponse::conflict('Pilih outlet terlebih dahulu untuk melanjutkan.');
+        }
+
+        if ((int) $table->outlet_id !== $outletId) {
+            return ApiResponse::notFound('Meja tidak ditemukan pada outlet aktif.');
+        }
+
+        $validated = $request->validate([
+            'notes' => ['sometimes', 'nullable', 'string', 'max:1000'],
+        ]);
+
+        $order = $sessions->open(
+            table: $table,
+            openedBy: $request->user(),
+            openedVia: 'staff',
+            notes: isset($validated['notes']) ? (string) $validated['notes'] : null,
+        );
+
+        $table->load('area');
+
+        return ApiResponse::created([
+            'table' => new DiningTableResource($table),
+            'session' => new OrderResource($order),
+        ], sprintf('Sesi meja %s berhasil dibuka.', $table->code));
+    }
+
+    public function close(
+        Request $request,
+        DiningTable $table,
+        SensitiveActionLogger $logger,
+        TableSessionService $sessions,
+    ): JsonResponse {
+        $user = $request->user();
+
+        if ($user === null) {
+            return ApiResponse::unauthorized();
+        }
+
+        if (! $user->canAccessOutlet((int) $table->outlet_id)) {
+            return ApiResponse::forbidden('Anda tidak memiliki akses ke meja di outlet ini.');
+        }
+
+        if (! $user->can(Permission::TablesClose->value)) {
+            return ApiResponse::forbidden('Anda tidak memiliki hak akses untuk menutup meja.');
+        }
+
+        $reason = $request->filled('reason') ? (string) $request->input('reason') : 'Checkout kasir selesai';
+
+        $session = $sessions->close($table, $user);
+        $table->refresh();
+
+        $activity = $logger->recordTableClose($user, $table, $reason);
+
+        return ApiResponse::success([
+            'table' => [
+                'id' => $table->id,
+                'code' => $table->code,
+                'status' => $table->status->value,
+            ],
+            'session' => $session !== null ? new OrderResource($session) : null,
+            'audit_log_id' => $activity->getKey(),
+        ], sprintf('Sesi meja %s berhasil ditutup.', $table->code));
+    }
+
+    public function summary(
+        Request $request,
+        DiningTable $table,
+        OutletContext $outletContext,
+    ): JsonResponse {
+        $outletId = $outletContext->id($request);
+
+        if ($outletId === null) {
+            return ApiResponse::conflict('Pilih outlet terlebih dahulu untuk melanjutkan.');
+        }
+
+        if ((int) $table->outlet_id !== $outletId) {
+            return ApiResponse::notFound('Meja tidak ditemukan pada outlet aktif.');
+        }
+
+        $table->load('area');
+
+        /** @var Order|null $activeSession */
+        $activeSession = $table->activeOrder()->with('openedBy')->first();
+        $orders = $table->orders()->with('openedBy')->latest('id')->limit(20)->get();
+
+        $unpaidTotal = (int) $orders
+            ->filter(fn (Order $order): bool => ! $order->payment_status->isSettled() && ! $order->status->isTerminal())
+            ->sum('total_amount');
+
+        return ApiResponse::success([
+            'table' => new DiningTableResource($table),
+            'status' => $table->status->value,
+            'status_label' => $table->status->label(),
+            'active_session' => $activeSession !== null ? new OrderResource($activeSession) : null,
+            'orders' => OrderResource::collection($orders),
+            'total_bill' => (int) ($activeSession->total_amount ?? 0),
+            'unpaid_total' => $unpaidTotal,
+            'orders_count' => $table->orders()->count(),
+        ], 'Ringkasan sesi meja.');
+    }
+
+    public function updateStatus(
+        Request $request,
+        DiningTable $table,
+        OutletContext $outletContext,
+        TableSessionService $sessions,
+    ): JsonResponse {
+        $outletId = $outletContext->id($request);
+
+        if ($outletId === null) {
+            return ApiResponse::conflict('Pilih outlet terlebih dahulu untuk melanjutkan.');
+        }
+
+        if ((int) $table->outlet_id !== $outletId) {
+            return ApiResponse::notFound('Meja tidak ditemukan pada outlet aktif.');
+        }
+
+        $validated = $request->validate([
+            'status' => ['required', Rule::enum(DiningTableStatus::class)],
+        ]);
+
+        $target = DiningTableStatus::from((string) $validated['status']);
+        $user = $request->user();
+
+        if ($target === DiningTableStatus::Payment && ! $user?->can(Permission::PaymentsProcess->value)) {
+            return ApiResponse::forbidden('Anda tidak memiliki hak akses untuk memproses pembayaran.');
+        }
+
+        $sessions->transition($table, $target);
+
+        $activeSession = $table->activeOrder()->with('openedBy')->first();
+
+        return ApiResponse::success([
+            'table' => new DiningTableResource($table->load('area')),
+            'session' => $activeSession !== null ? new OrderResource($activeSession) : null,
+            'status' => $table->status->value,
+            'status_label' => $table->status->label(),
+        ], sprintf('Status meja %s diperbarui.', $table->code));
+    }
+}

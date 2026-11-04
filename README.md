@@ -212,6 +212,67 @@ QR berisi URL `QR_BASE_URL?table={code}&token={qr_token}` (token dibuat otomatis
 jika belum ada). Ukuran, margin (dalam modul QR), dan error correction diatur lewat
 `QR_CODE_SIZE`, `QR_CODE_MARGIN`, dan `QR_CODE_ERROR_CORRECT_LEVEL`.
 
+## Sesi meja, status & QR otomatis
+
+Sesi meja direpresentasikan oleh satu `Order` aktif per meja. Endpoint sesi berada
+di outlet aktif; endpoint QR publik memakai `throttle:qr`.
+
+| Method | Endpoint | Permission | Keterangan |
+|---|---|---|---|
+| POST | `/api/tables/{table}/open` | `orders.create` | Buka sesi baru dan ubah meja jadi terisi |
+| POST | `/api/tables/{table}/close` | `tables.close` | Tutup sesi (wajib lunas) dan ubah meja jadi tersedia |
+| GET | `/api/tables/{table}/summary` | `tables.view` | Ringkasan status, sesi aktif, daftar pesanan, total tagihan |
+| PUT | `/api/tables/{table}/status` | `orders.edit` | Ubah status meja sesuai alur yang sah |
+| POST | `/api/qr/{token}/session` | publik | Resolve QR; buat sesi otomatis jika opsi aktif |
+
+Alur status meja: `available -> occupied -> ordering -> processing -> ready -> payment`.
+Endpoint status hanya menerima perpindahan tengah; `occupied` dibuat lewat endpoint
+buka meja dan `available` lewat endpoint tutup meja. Perpindahan yang melompat atau
+mundur ditolak (`409`). Transisi ke `payment` memerlukan permission `payments.process`.
+
+Tutup meja menolak sesi yang belum lunas (`409`). Setelah lunas, order aktif ditandai
+`paid`, `closed_at`/`closed_by` diisi, lalu meja kembali `available`.
+
+Set `TABLE_AUTO_OPEN_SESSION_ON_QR=true` agar `POST /api/qr/{token}/session` membuat
+sesi otomatis saat QR pertama dipakai (tanpa staff). Jika opsi nonaktif, endpoint
+mengembalikan `409` dengan code `auto_session_disabled`. Pemanggilan berulang saat
+sesi sudah aktif bersifat idempotent dan tidak membuat order baru.
+
+Setiap perubahan status meja disiarkan ke channel privat
+`outlet.{id}.tables` sebagai event `table.status.changed` berisi status baru,
+status sebelumnya, dan `session_id` (Reverb).
+
+## Pesanan & KDS
+
+Order tetap menjadi satu bill/sesi per meja. Item pesanan disimpan di `order_items`
+dengan snapshot nama, harga, dan station menu agar riwayat tidak berubah saat menu
+diedit atau dihapus. POST pembuatan order dan tambah item wajib mengirim header
+`Idempotency-Key`; key yang sama akan memutar ulang respons tanpa membuat data ganda.
+
+| Method | Endpoint | Permission | Keterangan |
+|---|---|---|---|
+| POST | `/api/orders` | `orders.create` | Buat order staff (kasir/waiter) beserta item |
+| POST | `/api/orders/{order}/items` | `orders.edit` | Tambah item ke bill yang sama |
+| PATCH | `/api/orders/{order}/status` | `orders.edit` / KDS station | Ubah status operasional order |
+| POST | `/api/orders/{order}/cancel` | `orders.cancel` | Batalkan order disertai alasan |
+| POST | `/api/qr/{token}/orders` | publik | Buat order QR; mengikuti `TABLE_AUTO_OPEN_SESSION_ON_QR` |
+| POST | `/api/qr/{token}/orders/items` | publik | Tambah item QR ke sesi meja aktif |
+
+Alur status order: `new -> preparing -> ready -> served`. Status `paid` hanya dibuat
+lewat penutupan meja/pembayaran, sedangkan `cancelled` lewat endpoint pembatalan.
+Perpindahan yang melompat/mundur ditolak (`409`). KDS dapur/bar hanya dapat mengubah
+order yang memiliki item untuk station-nya, dan hanya sampai `preparing`/`ready`.
+Menambah item ke order `served` akan mengembalikan order ke `new` agar masuk KDS lagi.
+
+Menu dengan `is_available=false` ditolak (`422`) saat create/tambah item. Status meja
+ikut disinkronkan: `ordering` saat order dibuat, `processing` saat preparing, `ready`
+saat ready, `payment` saat served, dan `available` saat dibatalkan. Pembatalan menyimpan
+pelaku, alasan, dan waktu di Activitylog (`sensitive_action`, `action_type=cancel_order`).
+
+Event realtime: `order.submitted` ke `outlet.{id}.orders`, `order.ticket.created` ke
+`outlet.{id}.kds.kitchen` / `outlet.{id}.kds.bar`, dan `order.status.changed` ke POS
+serta KDS station terkait.
+
 ## Cara jalan (Docker — full stack)
 
 Docker Compose menjalankan seluruh stack: Laravel, Horizon, Reverb, PostgreSQL 18,
@@ -273,8 +334,9 @@ CI: `.github/workflows/backend-ci.yml` (Pint → Larastan → Pest).
 - Rate limit: `throttle:api` (default), `throttle:qr` (30/mnt/IP, endpoint QR publik),
   `throttle:login` (10/mnt + 30/jam), `throttle:pin-login` (5/mnt per email+IP),
   `throttle:password-reset` (5/mnt), `throttle:unlock` (10/mnt).
-- Idempotency: kirim header `Idempotency-Key` pada POST order / callback payment;
-  respons yang sama diputar ulang bila key dipakai ulang (middleware `idempotency`).
+- Idempotency: header `Idempotency-Key` wajib pada POST pembuatan order/tambah item
+  dan callback payment; respons yang sama diputar ulang bila key dipakai ulang
+  (middleware `idempotency:required`).
 
 ## Branch & commit
 

@@ -35,6 +35,7 @@ class RoleSeeder extends Seeder
                 PermissionEnum::OrdersView->value,
                 PermissionEnum::OrdersCreate->value,
                 PermissionEnum::OrdersEdit->value,
+                PermissionEnum::OrdersCancel->value,
                 PermissionEnum::OrdersDiscount->value, // Sensitive action
                 PermissionEnum::TablesView->value,
                 PermissionEnum::TablesClose->value,    // Sensitive action

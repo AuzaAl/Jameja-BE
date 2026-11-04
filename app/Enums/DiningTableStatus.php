@@ -6,6 +6,10 @@ enum DiningTableStatus: string
 {
     case Available = 'available';
     case Occupied = 'occupied';
+    case Ordering = 'ordering';
+    case Processing = 'processing';
+    case Ready = 'ready';
+    case Payment = 'payment';
     case Reserved = 'reserved';
     case Inactive = 'inactive';
 
@@ -14,9 +18,37 @@ enum DiningTableStatus: string
         return match ($this) {
             self::Available => 'Tersedia',
             self::Occupied => 'Terisi',
+            self::Ordering => 'Memesan',
+            self::Processing => 'Diproses',
+            self::Ready => 'Siap',
+            self::Payment => 'Pembayaran',
             self::Reserved => 'Dipesan',
             self::Inactive => 'Nonaktif',
         };
+    }
+
+    /**
+     * Status berikutnya yang sah menurut alur layanan meja ([07.4]).
+     *
+     * @return array<int, self>
+     */
+    public function nextStatuses(): array
+    {
+        return match ($this) {
+            self::Available => [self::Occupied],
+            self::Occupied => [self::Ordering],
+            self::Ordering => [self::Processing],
+            self::Processing => [self::Ready],
+            self::Ready => [self::Payment],
+            self::Payment => [self::Available],
+            self::Reserved => [self::Occupied],
+            self::Inactive => [],
+        };
+    }
+
+    public function canTransitionTo(self $target): bool
+    {
+        return in_array($target, $this->nextStatuses(), true);
     }
 
     /**

@@ -28,7 +28,7 @@ class EnsureIdempotency
 
     private const HEADER = 'Idempotency-Key';
 
-    public function handle(Request $request, Closure $next): Response
+    public function handle(Request $request, Closure $next, ?string $mode = null): Response
     {
         if (! in_array($request->method(), ['POST', 'PUT', 'PATCH', 'DELETE'], true)) {
             return $next($request);
@@ -37,6 +37,16 @@ class EnsureIdempotency
         $key = trim((string) $request->header(self::HEADER, ''));
 
         if ($key === '') {
+            if ($mode === 'required') {
+                return ApiResponse::error(
+                    'Header Idempotency-Key wajib diisi untuk mencegah duplikasi pesanan.',
+                    Response::HTTP_UNPROCESSABLE_ENTITY,
+                    ['Idempotency-Key' => ['Header Idempotency-Key wajib diisi.']],
+                    null,
+                    'idempotency_key_required',
+                );
+            }
+
             return $next($request);
         }
 

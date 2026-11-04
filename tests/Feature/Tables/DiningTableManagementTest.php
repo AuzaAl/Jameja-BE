@@ -154,7 +154,7 @@ it('blocks deleting a table with active or historical orders ([06.6])', function
         ->for($this->outlet)
         ->for($activeTable, 'diningTable')
         ->for($this->admin, 'openedBy')
-        ->pending()
+        ->newOrder()
         ->create();
 
     Order::factory()

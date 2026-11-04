@@ -1,0 +1,56 @@
+<?php
+
+namespace App\Http\Resources;
+
+use App\Models\Order;
+use Illuminate\Http\Request;
+use Illuminate\Http\Resources\Json\JsonResource;
+
+/**
+ * @mixin Order
+ */
+class OrderResource extends JsonResource
+{
+    /**
+     * @return array<string, mixed>
+     */
+    public function toArray(Request $request): array
+    {
+        return [
+            'id' => $this->id,
+            'outlet_id' => $this->outlet_id,
+            'dining_table_id' => $this->dining_table_id,
+            'code' => $this->code,
+            'status' => $this->status->value,
+            'status_label' => $this->status->label(),
+            'payment_status' => $this->payment_status->value,
+            'payment_status_label' => $this->payment_status->label(),
+            'subtotal' => $this->subtotal,
+            'discount_amount' => $this->discount_amount,
+            'total_amount' => $this->total_amount,
+            'notes' => $this->notes,
+            'items' => $this->whenLoaded(
+                'items',
+                fn () => OrderItemResource::collection($this->items),
+            ),
+            'opened_via' => $this->opened_via,
+            'opened_by' => $this->whenLoaded(
+                'openedBy',
+                fn () => $this->openedBy === null ? null : [
+                    'id' => $this->openedBy->id,
+                    'name' => $this->openedBy->name,
+                ],
+            ),
+            'closed_by' => $this->whenLoaded(
+                'closedBy',
+                fn () => $this->closedBy === null ? null : [
+                    'id' => $this->closedBy->id,
+                    'name' => $this->closedBy->name,
+                ],
+            ),
+            'closed_at' => $this->closed_at?->toIso8601String(),
+            'created_at' => $this->created_at->toIso8601String(),
+            'updated_at' => $this->updated_at->toIso8601String(),
+        ];
+    }
+}

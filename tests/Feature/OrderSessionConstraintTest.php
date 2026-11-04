@@ -12,7 +12,7 @@ uses(RefreshDatabase::class);
 it('rejects a second active order on the same table', function () {
     $table = DiningTable::factory()->create();
 
-    Order::factory()->pending()->create([
+    Order::factory()->newOrder()->create([
         'dining_table_id' => $table->id,
         'outlet_id' => $table->outlet_id,
     ]);
@@ -34,7 +34,7 @@ it('allows a new order once the previous one reaches a terminal status', functio
     expect($first->status)->toBe(OrderStatus::Paid)
         ->and($first->status->isTerminal())->toBeTrue();
 
-    $second = Order::factory()->pending()->create([
+    $second = Order::factory()->newOrder()->create([
         'dining_table_id' => $table->id,
         'outlet_id' => $table->outlet_id,
     ]);
@@ -42,13 +42,13 @@ it('allows a new order once the previous one reaches a terminal status', functio
     expect($second->id)->not->toBe($first->id);
 });
 
-it('treats pending through served as an active session and paid/cancelled as terminal', function () {
+it('treats new through served as an active session and paid/cancelled as terminal', function () {
     expect(OrderStatus::activeValues())->toBe([
-        'pending', 'preparing', 'ready', 'served',
+        'new', 'preparing', 'ready', 'served',
     ])
         ->and(OrderStatus::terminalValues())->toBe(['paid', 'cancelled'])
         ->and(OrderStatus::Paid->isActive())->toBeFalse()
-        ->and(OrderStatus::Pending->isActive())->toBeTrue()
+        ->and(OrderStatus::New->isActive())->toBeTrue()
         ->and(OrderStatus::Cancelled->isTerminal())->toBeTrue();
 });
 
@@ -69,10 +69,10 @@ it('exposes the active order relation on a dining table', function () {
         ->and($table->orders()->count())->toBe(2);
 });
 
-it('defaults a new order to pending and unpaid', function () {
+it('defaults a new order to the new status and unpaid', function () {
     $order = Order::factory()->create();
 
-    expect($order->status)->toBe(OrderStatus::Pending)
+    expect($order->status)->toBe(OrderStatus::New)
         ->and($order->payment_status)->toBe(PaymentStatus::Unpaid)
         ->and($order->total_amount)->toBe($order->subtotal - $order->discount_amount);
 });

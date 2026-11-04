@@ -24,7 +24,7 @@ return new class extends Migration
 
             // Identitas pesanan
             $table->string('code', 64)->unique();                        // ORD-20261103-0001
-            $table->string('status', 32)->default(OrderStatus::Pending->value)->index();
+            $table->string('status', 32)->default(OrderStatus::New->value)->index();
             $table->string('payment_status', 32)->default(PaymentStatus::Unpaid->value)->index();
 
             // Keuangan (dalam rupiah, integer agar tidak ada floating-point error)

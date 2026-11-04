@@ -29,7 +29,7 @@ class OrderFactory extends Factory
             'dining_table_id' => DiningTable::factory(),
             'opened_by' => User::factory(),
             'code' => 'ORD-'.now()->format('Ymd').'-'.strtoupper(Str::random(6)),
-            'status' => OrderStatus::Pending,
+            'status' => OrderStatus::New,
             'payment_status' => PaymentStatus::Unpaid,
             'subtotal' => $subtotal,
             'discount_amount' => $discount,
@@ -40,9 +40,9 @@ class OrderFactory extends Factory
 
     // ─── States ───────────────────────────────────────────────────────────────
 
-    public function pending(): static
+    public function newOrder(): static
     {
-        return $this->state(['status' => OrderStatus::Pending, 'payment_status' => PaymentStatus::Unpaid]);
+        return $this->state(['status' => OrderStatus::New, 'payment_status' => PaymentStatus::Unpaid]);
     }
 
     public function preparing(): static

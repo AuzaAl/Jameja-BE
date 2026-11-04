@@ -3,6 +3,7 @@
 namespace App\Services\Audit;
 
 use App\Models\DiningTable;
+use App\Models\Order;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Model;
 use Spatie\Activitylog\Models\Activity;
@@ -82,6 +83,34 @@ final class SensitiveActionLogger
                 'outlet_id' => $table->outlet_id,
                 'reason' => $reason,
                 'action_type' => 'close_table',
+            ]),
+        );
+    }
+
+    /**
+     * Catat pembatalan satu order beserta pelaku, alasan, dan waktu ([08.9]).
+     *
+     * @param  array<string, mixed>  $properties
+     */
+    public function recordOrderCancel(
+        User $user,
+        Order $order,
+        string $reason,
+        array $properties = [],
+    ): Activity {
+        return $this->record(
+            user: $user,
+            action: 'cancel_order',
+            subject: $order,
+            description: sprintf('User "%s" membatalkan pesanan "%s". Alasan: %s', $user->name, $order->code, $reason),
+            properties: array_merge($properties, [
+                'order_id' => $order->getKey(),
+                'order_code' => $order->code,
+                'outlet_id' => $order->outlet_id,
+                'reason' => $reason,
+                'cancelled_by' => $user->getKey(),
+                'cancelled_at' => now()->toIso8601String(),
+                'action_type' => 'cancel_order',
             ]),
         );
     }

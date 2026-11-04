@@ -13,10 +13,14 @@ use App\Http\Controllers\Api\DiningTableController;
 use App\Http\Controllers\Api\DiningTableQrController;
 use App\Http\Controllers\Api\MenuCategoryController;
 use App\Http\Controllers\Api\MenuController;
+use App\Http\Controllers\Api\OrderController;
 use App\Http\Controllers\Api\OutletController;
+use App\Http\Controllers\Api\QrOrderController;
+use App\Http\Controllers\Api\QrSessionController;
 use App\Http\Controllers\Api\SensitiveActionController;
 use App\Http\Controllers\Api\StaffUserController;
 use App\Http\Controllers\Api\StationController;
+use App\Http\Controllers\Api\TableSessionController;
 use App\Http\Resources\UserResource;
 use App\Support\ApiResponse;
 use Illuminate\Http\Request;
@@ -26,6 +30,16 @@ Route::get('/health', fn () => ApiResponse::success(
     ['app' => config('app.name'), 'timezone' => config('app.timezone'), 'locale' => config('app.locale')],
     'JaMeja API is running'
 ));
+
+// Public QR entry: customers scan the table QR and optionally auto-open a session ([07.3]).
+Route::post('/qr/{token}/session', [QrSessionController::class, 'store'])
+    ->middleware('throttle:qr');
+
+// Public QR ordering into the same table bill ([08.1], [08.2]).
+Route::post('/qr/{token}/orders', [QrOrderController::class, 'store'])
+    ->middleware(['throttle:qr', 'idempotency:required']);
+Route::post('/qr/{token}/orders/items', [QrOrderController::class, 'addItems'])
+    ->middleware(['throttle:qr', 'idempotency:required']);
 
 Route::prefix('auth')->group(function () {
     Route::post('login', LoginController::class)->middleware('throttle:login');
@@ -84,7 +98,25 @@ Route::middleware(['auth:sanctum', 'session.unlocked', 'password.changed'])->gro
             Route::get('/areas/{area}', [AreaController::class, 'show']);
             Route::get('/tables', [DiningTableController::class, 'index']);
             Route::get('/tables/{table}', [DiningTableController::class, 'show']);
+
+            // Ringkasan sesi meja ([07.6])
+            Route::get('/tables/{table}/summary', [TableSessionController::class, 'summary']);
         });
+
+        // Table session lifecycle ([07.1]-[07.4])
+        Route::post('/tables/{table}/open', [TableSessionController::class, 'open'])
+            ->middleware('can:orders.create');
+        Route::put('/tables/{table}/status', [TableSessionController::class, 'updateStatus'])
+            ->middleware('can:orders.edit');
+
+        // Order lifecycle ([08.1]-[08.9])
+        Route::post('/orders', [OrderController::class, 'store'])
+            ->middleware(['can:orders.create', 'idempotency:required']);
+        Route::post('/orders/{order}/items', [OrderController::class, 'addItems'])
+            ->middleware(['can:orders.edit', 'idempotency:required']);
+        Route::patch('/orders/{order}/status', [OrderController::class, 'updateStatus']);
+        Route::post('/orders/{order}/cancel', [OrderController::class, 'cancel'])
+            ->middleware('can:orders.cancel');
 
         Route::middleware('can:tables.manage')->group(function () {
             Route::post('/areas', [AreaController::class, 'store']);
@@ -101,8 +133,8 @@ Route::middleware(['auth:sanctum', 'session.unlocked', 'password.changed'])->gro
                 ->name('tables.qr.download');
         });
 
-        // Table actions ([05.17])
-        Route::post('/tables/{table}/close', [DiningTableController::class, 'close']);
+        // Table actions ([05.17], [07.2])
+        Route::post('/tables/{table}/close', [TableSessionController::class, 'close']);
 
         // Sensitive actions & audit ([05.16], [05.17])
         Route::post('/actions/void', [SensitiveActionController::class, 'void']);
