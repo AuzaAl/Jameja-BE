@@ -3,8 +3,10 @@
 namespace App\Events;
 
 use App\Enums\Station;
+use App\Events\Concerns\BroadcastsOnRealtimeQueue;
 use App\Http\Resources\OrderItemResource;
 use App\Models\Order;
+use App\Support\RealtimeChannels;
 use Illuminate\Broadcasting\InteractsWithSockets;
 use Illuminate\Broadcasting\PrivateChannel;
 use Illuminate\Contracts\Broadcasting\ShouldBroadcast;
@@ -16,7 +18,7 @@ use Illuminate\Queue\SerializesModels;
  */
 class StationOrderTicket implements ShouldBroadcast
 {
-    use Dispatchable, InteractsWithSockets, SerializesModels;
+    use BroadcastsOnRealtimeQueue, Dispatchable, InteractsWithSockets, SerializesModels;
 
     /**
      * @param  array<int, int>  $itemIds
@@ -33,7 +35,7 @@ class StationOrderTicket implements ShouldBroadcast
     public function broadcastOn(): array
     {
         return [
-            new PrivateChannel('outlet.'.$this->order->outlet_id.'.kds.'.$this->station->value),
+            new PrivateChannel(RealtimeChannels::station($this->order->outlet_id, $this->station)),
         ];
     }
 

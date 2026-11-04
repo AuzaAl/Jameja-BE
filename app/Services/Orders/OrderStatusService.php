@@ -4,12 +4,14 @@ namespace App\Services\Orders;
 
 use App\Enums\DiningTableStatus;
 use App\Enums\OrderStatus;
+use App\Enums\PaymentStatus;
 use App\Events\OrderStatusChanged;
 use App\Events\TableStatusChanged;
 use App\Models\DiningTable;
 use App\Models\Order;
 use App\Models\User;
 use App\Services\Audit\SensitiveActionLogger;
+use App\Services\Payments\PaymentService;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -20,6 +22,7 @@ final class OrderStatusService
 {
     public function __construct(
         private readonly SensitiveActionLogger $activityLogger,
+        private readonly PaymentService $payments,
     ) {}
 
     public function transition(Order $order, OrderStatus $target): Order
@@ -106,7 +109,10 @@ final class OrderStatusService
      */
     public function cancel(Order $order, User $cancelledBy, string $reason): array
     {
-        $result = DB::transaction(function () use ($order, $cancelledBy): array {
+        $conflict = null;
+
+        /** @var array{order: Order, table: DiningTable, previous_order_status: OrderStatus, previous_table_status: DiningTableStatus, table_changed: bool}|null $result */
+        $result = DB::transaction(function () use ($order, $cancelledBy, &$conflict): ?array {
             $lockedTable = $this->lockTableForOrder($order);
 
             /** @var Order $lockedOrder */
@@ -120,6 +126,18 @@ final class OrderStatusService
                     'Pesanan berstatus %s tidak dapat dibatalkan.',
                     $lockedOrder->status->label(),
                 ));
+            }
+
+            if ($lockedOrder->payment_status === PaymentStatus::Paid) {
+                $conflict = 'Pesanan sudah dibayar. Selesaikan refund sebelum membatalkan pesanan.';
+
+                return null;
+            }
+
+            $conflict = $this->payments->cancelPendingForOrder($lockedOrder);
+
+            if ($conflict !== null) {
+                return null;
             }
 
             $previousOrderStatus = $lockedOrder->status;
@@ -145,6 +163,14 @@ final class OrderStatusService
                 'table_changed' => $tableChanged,
             ];
         });
+
+        if ($conflict !== null) {
+            abort(Response::HTTP_CONFLICT, $conflict);
+        }
+
+        if ($result === null) {
+            abort(Response::HTTP_INTERNAL_SERVER_ERROR, 'Pembatalan pesanan gagal diproses.');
+        }
 
         /** @var Order $cancelledOrder */
         $cancelledOrder = $result['order'];

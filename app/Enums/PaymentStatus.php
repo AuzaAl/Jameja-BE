@@ -47,4 +47,28 @@ enum PaymentStatus: string
     {
         return $this === self::Failed;
     }
+
+    /**
+     * Status pembayaran berikutnya yang sah ([10.5]).
+     *
+     * Failed dapat kembali ke Pending saat kasir membuat percobaan QRIS baru,
+     * dan dapat menjadi Paid bila notifikasi settlement datang terlambat.
+     *
+     * @return array<int, self>
+     */
+    public function nextStatuses(): array
+    {
+        return match ($this) {
+            self::Unpaid => [self::Pending],
+            self::Pending => [self::Paid, self::Failed],
+            self::Failed => [self::Pending, self::Paid],
+            self::Paid => [self::Refunded],
+            self::Refunded => [],
+        };
+    }
+
+    public function canTransitionTo(self $target): bool
+    {
+        return in_array($target, $this->nextStatuses(), true);
+    }
 }

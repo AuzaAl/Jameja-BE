@@ -15,6 +15,8 @@ use App\Http\Controllers\Api\MenuCategoryController;
 use App\Http\Controllers\Api\MenuController;
 use App\Http\Controllers\Api\OrderController;
 use App\Http\Controllers\Api\OutletController;
+use App\Http\Controllers\Api\PaymentController;
+use App\Http\Controllers\Api\PaymentWebhookController;
 use App\Http\Controllers\Api\QrOrderController;
 use App\Http\Controllers\Api\QrSessionController;
 use App\Http\Controllers\Api\SensitiveActionController;
@@ -30,6 +32,10 @@ Route::get('/health', fn () => ApiResponse::success(
     ['app' => config('app.name'), 'timezone' => config('app.timezone'), 'locale' => config('app.locale')],
     'JaMeja API is running'
 ));
+
+// Gateway callback is public but authenticity is verified from the signature ([10.3]).
+Route::post('/webhooks/payment', PaymentWebhookController::class)
+    ->middleware('throttle:payment-webhook');
 
 // Public QR entry: customers scan the table QR and optionally auto-open a session ([07.3]).
 Route::post('/qr/{token}/session', [QrSessionController::class, 'store'])
@@ -114,6 +120,15 @@ Route::middleware(['auth:sanctum', 'session.unlocked', 'password.changed'])->gro
             ->middleware(['can:orders.create', 'idempotency:required']);
         Route::post('/orders/{order}/items', [OrderController::class, 'addItems'])
             ->middleware(['can:orders.edit', 'idempotency:required']);
+
+        // Dynamic QRIS payment ([10.2]-[10.5])
+        Route::get('/orders/{order}/payments', [PaymentController::class, 'index'])
+            ->middleware('can:orders.view');
+        Route::post('/orders/{order}/payments/qris', [PaymentController::class, 'createQris'])
+            ->middleware(['can:payments.process', 'idempotency']);
+        Route::post('/orders/{order}/payments/refund', [PaymentController::class, 'refund'])
+            ->middleware(['can:payments.refund', 'idempotency']);
+
         Route::patch('/orders/{order}/status', [OrderController::class, 'updateStatus']);
         Route::post('/orders/{order}/cancel', [OrderController::class, 'cancel'])
             ->middleware('can:orders.cancel');

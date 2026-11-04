@@ -3,8 +3,10 @@
 namespace App\Events;
 
 use App\Enums\DiningTableStatus;
+use App\Events\Concerns\BroadcastsOnRealtimeQueue;
 use App\Models\DiningTable;
 use App\Models\Order;
+use App\Support\RealtimeChannels;
 use Illuminate\Broadcasting\InteractsWithSockets;
 use Illuminate\Broadcasting\PrivateChannel;
 use Illuminate\Contracts\Broadcasting\ShouldBroadcast;
@@ -16,7 +18,7 @@ use Illuminate\Queue\SerializesModels;
  */
 class TableStatusChanged implements ShouldBroadcast
 {
-    use Dispatchable, InteractsWithSockets, SerializesModels;
+    use BroadcastsOnRealtimeQueue, Dispatchable, InteractsWithSockets, SerializesModels;
 
     public function __construct(
         public DiningTable $table,
@@ -30,7 +32,7 @@ class TableStatusChanged implements ShouldBroadcast
     public function broadcastOn(): array
     {
         return [
-            new PrivateChannel('outlet.'.$this->table->outlet_id.'.tables'),
+            new PrivateChannel(RealtimeChannels::tables($this->table->outlet_id)),
         ];
     }
 

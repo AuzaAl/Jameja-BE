@@ -72,8 +72,14 @@ class EnsureIdempotency
         // Lock for 15s during execution to prevent race condition.
         Cache::put($cacheKey, ['status' => 'processing', 'body' => null], 15);
 
-        /** @var Response $response */
-        $response = $next($request);
+        try {
+            /** @var Response $response */
+            $response = $next($request);
+        } catch (\Throwable $exception) {
+            Cache::forget($cacheKey);
+
+            throw $exception;
+        }
 
         if (! $response instanceof HttpResponse && ! $response instanceof JsonResponse) {
             Cache::forget($cacheKey);

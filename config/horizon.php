@@ -97,6 +97,8 @@ return [
     */
 
     'waits' => [
+        'redis:'.env('REALTIME_QUEUE', 'realtime') => 10,
+        'redis:'.env('PRINT_QUEUE', 'printing') => 30,
         'redis:default' => 60,
     ],
 
@@ -197,7 +199,44 @@ return [
     */
 
     'defaults' => [
-        'supervisor-1' => [
+
+        /*
+         * Broadcast jobs get their own workers so a slow printer or report
+         * job can never delay WebSocket delivery.
+         */
+        'supervisor-realtime' => [
+            'connection' => 'redis',
+            'queue' => [env('REALTIME_QUEUE', 'realtime')],
+            'balance' => 'auto',
+            'autoScalingStrategy' => 'time',
+            'maxProcesses' => 2,
+            'maxTime' => 0,
+            'maxJobs' => 0,
+            'memory' => 128,
+            'tries' => 3,
+            'timeout' => 30,
+            'nice' => 0,
+        ],
+
+        /*
+         * Printing talks to an external agent and can be slower; keep it
+         * isolated with a fixed set of workers and lower priority.
+         */
+        'supervisor-printing' => [
+            'connection' => 'redis',
+            'queue' => [env('PRINT_QUEUE', 'printing')],
+            'balance' => 'auto',
+            'autoScalingStrategy' => 'time',
+            'maxProcesses' => 2,
+            'maxTime' => 0,
+            'maxJobs' => 0,
+            'memory' => 128,
+            'tries' => 3,
+            'timeout' => 60,
+            'nice' => 5,
+        ],
+
+        'supervisor-default' => [
             'connection' => 'redis',
             'queue' => ['default'],
             'balance' => 'auto',
@@ -208,22 +247,38 @@ return [
             'memory' => 128,
             'tries' => 1,
             'timeout' => 60,
-            'nice' => 0,
+            'nice' => 10,
         ],
     ],
 
     'environments' => [
         'production' => [
-            'supervisor-1' => [
-                'maxProcesses' => 10,
+            'supervisor-realtime' => [
+                'maxProcesses' => 6,
+                'balanceMaxShift' => 2,
+                'balanceCooldown' => 3,
+            ],
+            'supervisor-printing' => [
+                'maxProcesses' => 4,
+                'balanceMaxShift' => 1,
+                'balanceCooldown' => 3,
+            ],
+            'supervisor-default' => [
+                'maxProcesses' => 2,
                 'balanceMaxShift' => 1,
                 'balanceCooldown' => 3,
             ],
         ],
 
         'local' => [
-            'supervisor-1' => [
-                'maxProcesses' => 3,
+            'supervisor-realtime' => [
+                'maxProcesses' => 2,
+            ],
+            'supervisor-printing' => [
+                'maxProcesses' => 2,
+            ],
+            'supervisor-default' => [
+                'maxProcesses' => 1,
             ],
         ],
     ],

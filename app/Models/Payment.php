@@ -1,0 +1,89 @@
+<?php
+
+namespace App\Models;
+
+use App\Enums\PaymentStatus;
+use Carbon\Carbon;
+use Database\Factories\PaymentFactory;
+use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+
+/**
+ * @property int $id
+ * @property int $order_id
+ * @property string $provider
+ * @property string $provider_order_id
+ * @property string|null $provider_transaction_id
+ * @property string $method
+ * @property PaymentStatus $status
+ * @property int $amount
+ * @property string $currency
+ * @property string|null $qr_string
+ * @property string|null $qr_url
+ * @property Carbon|null $expires_at
+ * @property Carbon|null $paid_at
+ * @property Carbon|null $refunded_at
+ * @property Carbon|null $failed_at
+ * @property string|null $failure_reason
+ * @property string|null $refund_reason
+ * @property string|null $provider_refund_id
+ * @property array<string, mixed>|null $gateway_response
+ * @property array<string, mixed>|null $refund_response
+ * @property Carbon $created_at
+ * @property Carbon $updated_at
+ *
+ * @use HasFactory<PaymentFactory>
+ */
+#[Fillable([
+    'order_id',
+    'provider',
+    'provider_order_id',
+    'provider_transaction_id',
+    'method',
+    'status',
+    'amount',
+    'currency',
+    'qr_string',
+    'qr_url',
+    'expires_at',
+    'paid_at',
+    'refunded_at',
+    'failed_at',
+    'failure_reason',
+    'refund_reason',
+    'provider_refund_id',
+    'gateway_response',
+    'refund_response',
+])]
+class Payment extends Model
+{
+    /** @use HasFactory<PaymentFactory> */
+    use HasFactory;
+
+    /**
+     * @return BelongsTo<Order, $this>
+     */
+    public function order(): BelongsTo
+    {
+        return $this->belongsTo(Order::class);
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    protected function casts(): array
+    {
+        return [
+            'status' => PaymentStatus::class,
+            'amount' => 'integer',
+            'expires_at' => 'datetime',
+            'paid_at' => 'datetime',
+            'refunded_at' => 'datetime',
+            'failed_at' => 'datetime',
+            'gateway_response' => 'array',
+            'refund_response' => 'array',
+        ];
+    }
+}

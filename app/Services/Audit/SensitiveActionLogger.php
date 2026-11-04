@@ -4,6 +4,7 @@ namespace App\Services\Audit;
 
 use App\Models\DiningTable;
 use App\Models\Order;
+use App\Models\Payment;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Model;
 use Spatie\Activitylog\Models\Activity;
@@ -111,6 +112,44 @@ final class SensitiveActionLogger
                 'cancelled_by' => $user->getKey(),
                 'cancelled_at' => now()->toIso8601String(),
                 'action_type' => 'cancel_order',
+            ]),
+        );
+    }
+
+    /**
+     * Catat refund penuh pembayaran beserta pelaku, nominal, dan alasan.
+     *
+     * @param  array<string, mixed>  $properties
+     */
+    public function recordRefund(
+        User $user,
+        Order $order,
+        Payment $payment,
+        string $reason,
+        array $properties = [],
+    ): Activity {
+        return $this->record(
+            user: $user,
+            action: 'refund',
+            subject: $order,
+            description: sprintf(
+                'User "%s" melakukan refund penuh pesanan "%s" sebesar Rp %s. Alasan: %s',
+                $user->name,
+                $order->code,
+                number_format($payment->amount, 0, ',', '.'),
+                $reason,
+            ),
+            properties: array_merge($properties, [
+                'order_id' => $order->getKey(),
+                'order_code' => $order->code,
+                'payment_id' => $payment->getKey(),
+                'provider' => $payment->provider,
+                'provider_order_id' => $payment->provider_order_id,
+                'amount' => $payment->amount,
+                'reason' => $reason,
+                'refunded_by' => $user->getKey(),
+                'refunded_at' => now()->toIso8601String(),
+                'action_type' => 'refund',
             ]),
         );
     }

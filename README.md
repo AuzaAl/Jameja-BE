@@ -132,6 +132,10 @@ Channel realtime private (Reverb) — semua juga mengecek akses outlet:
 Token Echo dikirim lewat header `Authorization: Bearer ...`; SPA memakai cookie
 + CSRF seperti biasa.
 
+Kontrak lengkap channel, daftar event, dan contoh payload ada di
+[docs/realtime.md](docs/realtime.md). Broadcast diproses worker pada queue `realtime`
+dengan supervisor Horizon terpisah dari `printing` dan `default`.
+
 ## Menu & foto cloud
 
 Katalog menu bersifat global (tidak terikat outlet). Semua endpoint memerlukan
@@ -258,8 +262,9 @@ diedit atau dihapus. POST pembuatan order dan tambah item wajib mengirim header
 | POST | `/api/qr/{token}/orders` | publik | Buat order QR; mengikuti `TABLE_AUTO_OPEN_SESSION_ON_QR` |
 | POST | `/api/qr/{token}/orders/items` | publik | Tambah item QR ke sesi meja aktif |
 
-Alur status order: `new -> preparing -> ready -> served`. Status `paid` hanya dibuat
-lewat penutupan meja/pembayaran, sedangkan `cancelled` lewat endpoint pembatalan.
+Alur status order: `new -> preparing -> ready -> served`. Status order `paid` hanya
+dibuat lewat penutupan meja, sedangkan status pembayaran `paid` hanya lewat callback
+gateway yang tervalidasi. `cancelled` dibuat lewat endpoint pembatalan.
 Perpindahan yang melompat/mundur ditolak (`409`). KDS dapur/bar hanya dapat mengubah
 order yang memiliki item untuk station-nya, dan hanya sampai `preparing`/`ready`.
 Menambah item ke order `served` akan mengembalikan order ke `new` agar masuk KDS lagi.
@@ -270,8 +275,44 @@ saat ready, `payment` saat served, dan `available` saat dibatalkan. Pembatalan m
 pelaku, alasan, dan waktu di Activitylog (`sensitive_action`, `action_type=cancel_order`).
 
 Event realtime: `order.submitted` ke `outlet.{id}.orders`, `order.ticket.created` ke
-`outlet.{id}.kds.kitchen` / `outlet.{id}.kds.bar`, dan `order.status.changed` ke POS
-serta KDS station terkait.
+`outlet.{id}.kds.kitchen` / `outlet.{id}.kds.bar`, `order.status.changed` ke POS
+serta KDS station terkait, dan `payment.status.changed` ke POS serta layar meja.
+Semuanya dikirim lewat queue `realtime` melalui Horizon.
+
+## Pembayaran QRIS
+
+Pembayaran memakai Midtrans Core API QRIS dinamis melalui kontrak
+`PaymentGateway`. Kasir membuat QR dari endpoint order; status `paid` hanya dapat
+dibuat oleh callback Midtrans yang signature-nya valid. Callback duplikat aman
+diproses berkali-kali dan pembayaran gagal tidak menutup sesi meja. QR lama
+direkonsiliasi dan dibatalkan di gateway sebelum QR pengganti dibuat. Pembatalan
+order juga menolak (`502`/`409`) bila QRIS pending belum dapat dipastikan batal.
+
+| Method | Endpoint | Permission | Keterangan |
+|---|---|---|---|
+| GET | `/api/orders/{order}/payments` | `orders.view` | Riwayat/status pembayaran |
+| POST | `/api/orders/{order}/payments/qris` | `payments.process` | Buat/pakai ulang QRIS |
+| POST | `/api/orders/{order}/payments/refund` | `payments.refund` | Refund penuh pembayaran lunas |
+| POST | `/api/webhooks/payment` | publik + signature | Callback Midtrans |
+
+Refund penuh hanya tersedia untuk admin (`payments.refund`). Status baru menjadi
+`refunded` setelah Midtrans mengonfirmasi refund; kegagalan gateway membalas `502`
+dan pembayaran tetap `paid`. Refund dicatat di Activitylog, dan order yang sudah
+direfund boleh dibatalkan.
+
+Perubahan status pembayaran dikirim realtime sebagai `payment.status.changed` ke
+channel `outlet.{id}.orders` dan `outlet.{id}.tables`.
+
+Konfigurasi ada di `config/payment.php` dan `.env.example` (`MIDTRANS_*`). Detail
+alur status, signature, dan idempotensi ada di [docs/payments.md](docs/payments.md).
+
+## Cetak tiket
+
+Jika `PRINT_AGENT_ENABLED=true`, tiket dapur/bar dimasukkan ke queue `printing` dan
+dikirim worker ke print agent secara HTTP. Request order tidak menunggu printer.
+Agent dapat dilindungi `PRINT_AGENT_TOKEN`; dari Docker gunakan URL
+`host.docker.internal`. Kontrak agent, payload, retry, dan konfigurasi ada di
+[docs/printing.md](docs/printing.md).
 
 ## Cara jalan (Docker — full stack)
 
@@ -334,9 +375,10 @@ CI: `.github/workflows/backend-ci.yml` (Pint → Larastan → Pest).
 - Rate limit: `throttle:api` (default), `throttle:qr` (30/mnt/IP, endpoint QR publik),
   `throttle:login` (10/mnt + 30/jam), `throttle:pin-login` (5/mnt per email+IP),
   `throttle:password-reset` (5/mnt), `throttle:unlock` (10/mnt).
-- Idempotency: header `Idempotency-Key` wajib pada POST pembuatan order/tambah item
-  dan callback payment; respons yang sama diputar ulang bila key dipakai ulang
-  (middleware `idempotency:required`).
+- Idempotency: header `Idempotency-Key` wajib pada POST pembuatan order/tambah item;
+  pembuatan QRIS memakai key opsional. Respons yang sama diputar ulang bila key
+  dipakai ulang (middleware `idempotency`). Callback payment dilindungi idempotensi
+  database, bukan header.
 
 ## Branch & commit
 

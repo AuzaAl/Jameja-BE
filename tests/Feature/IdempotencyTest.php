@@ -20,6 +20,21 @@ beforeEach(function () {
                 'message' => 'Stok habis',
             ], 422);
         });
+
+        Route::post('/test/idempotent-throws', function () {
+            static $attempted = false;
+
+            if (! $attempted) {
+                $attempted = true;
+
+                throw new RuntimeException('Simulated failure');
+            }
+
+            return response()->json([
+                'success' => true,
+                'data' => ['retried' => true],
+            ]);
+        });
     });
 });
 
@@ -42,6 +57,20 @@ it('replays cached response for repeated idempotency key', function () {
     $response2->assertOk()
         ->assertHeader('Idempotent-Replayed', 'true')
         ->assertJsonPath('data.timestamp', $originalTimestamp);
+});
+
+it('clears the processing lock when the request throws', function () {
+    $key = 'throw-key-'.uniqid();
+
+    $this->withHeader('Idempotency-Key', $key)
+        ->postJson('/test/idempotent-throws')
+        ->assertStatus(500);
+
+    $this->withHeader('Idempotency-Key', $key)
+        ->postJson('/test/idempotent-throws')
+        ->assertOk()
+        ->assertHeader('Idempotent-Replayed', 'false')
+        ->assertJsonPath('data.retried', true);
 });
 
 it('does not cache failed requests allowing retry', function () {

@@ -1,5 +1,7 @@
 <?php
 
+use App\Exceptions\Payments\InvalidPaymentNotificationException;
+use App\Exceptions\Payments\PaymentGatewayException;
 use App\Http\Middleware\EnsureIdempotency;
 use App\Http\Middleware\EnsureOutletSelected;
 use App\Http\Middleware\EnsurePasswordChanged;
@@ -11,6 +13,7 @@ use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
@@ -72,6 +75,34 @@ return Application::configure(basePath: dirname(__DIR__))
             }
 
             return ApiResponse::notFound();
+        });
+
+        $exceptions->render(function (InvalidPaymentNotificationException $e, Request $request) use ($isApi) {
+            if (! $isApi($request)) {
+                return null;
+            }
+
+            return ApiResponse::error(
+                $e->getMessage(),
+                $e->httpStatus,
+                null,
+                null,
+                'invalid_payment_notification',
+            );
+        });
+
+        $exceptions->render(function (PaymentGatewayException $e, Request $request) use ($isApi) {
+            if (! $isApi($request)) {
+                return null;
+            }
+
+            return ApiResponse::error(
+                $e->getMessage(),
+                Response::HTTP_BAD_GATEWAY,
+                null,
+                null,
+                'payment_gateway_error',
+            );
         });
 
         $exceptions->render(function (HttpExceptionInterface $e, Request $request) use ($isApi) {

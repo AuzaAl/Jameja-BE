@@ -9,6 +9,7 @@ use App\Events\OrderStatusChanged;
 use App\Events\OrderSubmitted;
 use App\Events\StationOrderTicket;
 use App\Events\TableStatusChanged;
+use App\Jobs\PrintStationTicket;
 use App\Models\DiningTable;
 use App\Models\Menu;
 use App\Models\Order;
@@ -110,6 +111,14 @@ final class OrderService
 
             if (! $lockedOrder->status->isActive()) {
                 abort(Response::HTTP_CONFLICT, 'Pesanan sudah tidak aktif dan tidak dapat ditambah item.');
+            }
+
+            if ($lockedOrder->payment_status->isSettled()) {
+                abort(Response::HTTP_CONFLICT, 'Pesanan sudah dibayar dan tidak dapat ditambah item.');
+            }
+
+            if ($lockedOrder->payment_status === PaymentStatus::Pending) {
+                abort(Response::HTTP_CONFLICT, 'Pembayaran sedang diproses. Selesaikan atau tunggu pembayaran sebelum menambah item.');
             }
 
             $createdItems = $this->createItems($lockedOrder, $items);
@@ -253,11 +262,21 @@ final class OrderService
                 /** @var OrderItem $firstItem */
                 $firstItem = $stationItems->first();
 
+                $itemIds = $stationItems->pluck('id')->all();
+
                 event(new StationOrderTicket(
                     $order,
                     $firstItem->station,
-                    $stationItems->pluck('id')->all(),
+                    $itemIds,
                 ));
+
+                if ((bool) config('printing.enabled', false)) {
+                    PrintStationTicket::dispatch(
+                        $order->getKey(),
+                        $firstItem->station->value,
+                        $itemIds,
+                    );
+                }
             });
     }
 

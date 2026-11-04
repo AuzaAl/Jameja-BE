@@ -2,12 +2,15 @@
 
 namespace App\Providers;
 
+use App\Contracts\Payments\PaymentGateway;
 use App\Enums\Role;
+use App\Services\Payments\Gateways\MidtransGateway;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
+use InvalidArgumentException;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -16,7 +19,14 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        //
+        $this->app->singleton(PaymentGateway::class, function ($app): PaymentGateway {
+            $provider = (string) config('payment.default', 'midtrans');
+
+            return match ($provider) {
+                'midtrans' => $app->make(MidtransGateway::class),
+                default => throw new InvalidArgumentException("Payment gateway [{$provider}] tidak didukung."),
+            };
+        });
     }
 
     /**
@@ -69,6 +79,11 @@ class AppServiceProvider extends ServiceProvider
             $key = (string) ($request->user()?->getAuthIdentifier() ?? 'guest').'|'.$request->ip();
 
             return Limit::perMinute(10)->by($key);
+        });
+
+        // Payment callbacks may arrive in bursts during retries.
+        RateLimiter::for('payment-webhook', function (Request $request) {
+            return Limit::perMinute(120)->by($request->ip());
         });
     }
 }

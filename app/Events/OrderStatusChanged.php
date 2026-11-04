@@ -4,8 +4,10 @@ namespace App\Events;
 
 use App\Enums\OrderStatus;
 use App\Enums\Station;
+use App\Events\Concerns\BroadcastsOnRealtimeQueue;
 use App\Http\Resources\OrderResource;
 use App\Models\Order;
+use App\Support\RealtimeChannels;
 use Illuminate\Broadcasting\InteractsWithSockets;
 use Illuminate\Broadcasting\PrivateChannel;
 use Illuminate\Contracts\Broadcasting\ShouldBroadcast;
@@ -17,7 +19,7 @@ use Illuminate\Queue\SerializesModels;
  */
 class OrderStatusChanged implements ShouldBroadcast
 {
-    use Dispatchable, InteractsWithSockets, SerializesModels;
+    use BroadcastsOnRealtimeQueue, Dispatchable, InteractsWithSockets, SerializesModels;
 
     public function __construct(
         public Order $order,
@@ -30,14 +32,14 @@ class OrderStatusChanged implements ShouldBroadcast
     public function broadcastOn(): array
     {
         $channels = [
-            new PrivateChannel('outlet.'.$this->order->outlet_id.'.orders'),
+            new PrivateChannel(RealtimeChannels::orders($this->order->outlet_id)),
         ];
 
         $stations = $this->order->items()->distinct()->pluck('station');
 
         foreach ($stations as $station) {
-            $value = $station instanceof Station ? $station->value : (string) $station;
-            $channels[] = new PrivateChannel('outlet.'.$this->order->outlet_id.'.kds.'.$value);
+            $station = $station instanceof Station ? $station : Station::from((string) $station);
+            $channels[] = new PrivateChannel(RealtimeChannels::station($this->order->outlet_id, $station));
         }
 
         return $channels;
