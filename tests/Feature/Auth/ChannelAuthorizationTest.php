@@ -64,13 +64,16 @@ it('authorizes table and order channels for kasir and waiter', function () {
     $tablesChannel = channelCallback('outlet.{outletId}.tables');
     $ordersChannel = channelCallback('outlet.{outletId}.orders');
     $cashierChannel = channelCallback('outlet.{outletId}.cashier');
+    $waiterChannel = channelCallback('outlet.{outletId}.waiter');
 
     expect($tablesChannel($kasir, $outlet->id))->toBeTrue()
         ->and($tablesChannel($waiter, $outlet->id))->toBeTrue()
         ->and($ordersChannel($kasir, $outlet->id))->toBeTrue()
         ->and($ordersChannel($waiter, $outlet->id))->toBeTrue()
         ->and($cashierChannel($kasir, $outlet->id))->toBeTrue()
-        ->and($cashierChannel($waiter, $outlet->id))->toBeFalse();
+        ->and($cashierChannel($waiter, $outlet->id))->toBeFalse()
+        ->and($waiterChannel($waiter, $outlet->id))->toBeTrue()
+        ->and($waiterChannel($kasir, $outlet->id))->toBeFalse();
 });
 
 it('lets admin access every outlet channel and blocks staff from other outlets', function () {
@@ -85,11 +88,14 @@ it('lets admin access every outlet channel and blocks staff from other outlets',
 
     $tablesChannel = channelCallback('outlet.{outletId}.tables');
     $cashierChannel = channelCallback('outlet.{outletId}.cashier');
+    $waiterChannel = channelCallback('outlet.{outletId}.waiter');
 
     expect($tablesChannel($admin, $otherOutlet->id))->toBeTrue()
         ->and($tablesChannel($kasir, $otherOutlet->id))->toBeFalse()
         ->and($cashierChannel($admin, $otherOutlet->id))->toBeTrue()
-        ->and($cashierChannel($kasir, $otherOutlet->id))->toBeFalse();
+        ->and($cashierChannel($kasir, $otherOutlet->id))->toBeFalse()
+        ->and($waiterChannel($admin, $otherOutlet->id))->toBeTrue()
+        ->and($waiterChannel($kasir, $otherOutlet->id))->toBeFalse();
 });
 
 it('authorizes broadcasting auth endpoint with bearer token without csrf mismatch', function () {

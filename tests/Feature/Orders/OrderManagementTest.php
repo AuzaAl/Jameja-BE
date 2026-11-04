@@ -8,6 +8,7 @@ use App\Events\OrderStatusChanged;
 use App\Events\OrderSubmitted;
 use App\Events\StationOrderTicket;
 use App\Events\TableStatusChanged;
+use App\Events\WaiterOrderReady;
 use App\Models\DiningTable;
 use App\Models\Menu;
 use App\Models\MenuCategory;
@@ -30,6 +31,7 @@ beforeEach(function () {
         StationOrderTicket::class,
         OrderStatusChanged::class,
         TableStatusChanged::class,
+        WaiterOrderReady::class,
     ]);
 
     $this->outlet = Outlet::factory()->create();
@@ -241,6 +243,54 @@ it('moves an order through new, preparing, ready, and served with table status s
     expect($this->table->fresh()?->status)->toBe(DiningTableStatus::Payment);
 
     Event::assertDispatched(OrderStatusChanged::class, 3);
+    Event::assertDispatched(WaiterOrderReady::class, 1);
+});
+
+it('notifies waiters only when an order actually becomes ready ([11.4])', function () {
+    $order = Order::factory()->newOrder()->create([
+        'outlet_id' => $this->outlet->id,
+        'dining_table_id' => $this->table->id,
+    ]);
+    OrderItem::factory()->create([
+        'order_id' => $order->id,
+        'menu_id' => $this->kitchenMenu->id,
+        'menu_name' => $this->kitchenMenu->name,
+        'unit_price' => $this->kitchenMenu->price,
+        'quantity' => 2,
+        'line_total' => $this->kitchenMenu->price * 2,
+        'station' => Station::Kitchen,
+    ]);
+    $this->table->update(['status' => DiningTableStatus::Ordering]);
+
+    withBearerToken($this, $this->kitchenToken)
+        ->patchJson('/api/orders/'.$order->id.'/status', ['status' => OrderStatus::Preparing->value])
+        ->assertOk();
+
+    Event::assertNotDispatched(WaiterOrderReady::class);
+
+    withBearerToken($this, $this->kitchenToken)
+        ->patchJson('/api/orders/'.$order->id.'/status', ['status' => OrderStatus::Ready->value])
+        ->assertOk();
+
+    Event::assertDispatchedTimes(WaiterOrderReady::class, 1);
+    Event::assertDispatched(
+        WaiterOrderReady::class,
+        fn (WaiterOrderReady $event): bool => $event->order->is($order)
+            && $event->broadcastAs() === 'waiter.order.ready'
+            && $event->broadcastWith()['table']['id'] === $this->table->id
+            && $event->broadcastWith()['order']['status'] === OrderStatus::Ready->value
+            && str_contains((string) $event->broadcastWith()['message'], 'siap diantar'),
+    );
+
+    withBearerToken($this, $this->kitchenToken)
+        ->patchJson('/api/orders/'.$order->id.'/status', ['status' => OrderStatus::Ready->value])
+        ->assertOk();
+
+    withBearerToken($this, $this->waiterToken)
+        ->patchJson('/api/orders/'.$order->id.'/status', ['status' => OrderStatus::Served->value])
+        ->assertOk();
+
+    Event::assertDispatchedTimes(WaiterOrderReady::class, 1);
 });
 
 it('rejects invalid transitions and KDS users from another station ([08.7], [08.8])', function () {

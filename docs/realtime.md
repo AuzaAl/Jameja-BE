@@ -26,6 +26,7 @@ broadcast diproses lewat queue `realtime`, bukan langsung dari request API ([09.
 | `private-outlet.{outletId}.kds.bar` | `outlet.{outletId}.kds.bar` | admin, bar | `order.ticket.created`, `order.status.changed` |
 | `private-outlet.{outletId}.tables` | `outlet.{outletId}.tables` | admin, kasir, waiter | `table.status.changed`, `payment.status.changed` |
 | `private-outlet.{outletId}.cashier` | `outlet.{outletId}.cashier` | admin, kasir | `cashier.payment.received` |
+| `private-outlet.{outletId}.waiter` | `outlet.{outletId}.waiter` | admin, waiter | `waiter.order.ready` |
 
 Catatan meja: perubahan satu meja disiarkan ke channel tabel outlet
 (`outlet.{outletId}.tables`). Frontend memakai `table.id` di payload untuk
@@ -225,6 +226,34 @@ Channel: `outlet.{outletId}.cashier`
   },
   "message": "Pembayaran QRIS untuk Meja 7 sudah lunas.",
   "occurred_at": "2026-11-04T10:01:00+07:00"
+}
+```
+
+### `waiter.order.ready`
+
+Dikirim saat status pesanan benar-benar berubah menjadi `ready`, agar waiter tahu
+pesanan siap diantar ([11.4]). Event tidak dikirim saat status tetap `ready` atau
+saat pesanan berubah ke status lain.
+
+Channel: `outlet.{outletId}.waiter`
+
+```json
+{
+  "order": {
+    "id": 42,
+    "code": "ORD-20261104-0001",
+    "dining_table_id": 7,
+    "status": "ready",
+    "status_label": "Siap Disajikan",
+    "items": []
+  },
+  "table": {
+    "id": 7,
+    "code": "T007",
+    "name": "Meja 7"
+  },
+  "message": "Pesanan ORD-20261104-0001 untuk Meja 7 siap diantar.",
+  "ready_at": "2026-11-04T10:03:00+07:00"
 }
 ```
 

@@ -7,6 +7,7 @@ use App\Enums\OrderStatus;
 use App\Enums\PaymentStatus;
 use App\Events\OrderStatusChanged;
 use App\Events\TableStatusChanged;
+use App\Events\WaiterOrderReady;
 use App\Models\DiningTable;
 use App\Models\Order;
 use App\Models\User;
@@ -93,6 +94,10 @@ final class OrderStatusService
 
         if ($result['changed']) {
             event(new OrderStatusChanged($updatedOrder, $result['previous_order_status']));
+
+            if ($target === OrderStatus::Ready) {
+                event(new WaiterOrderReady($updatedOrder));
+            }
         }
 
         if ($result['table_changed']) {

@@ -128,6 +128,7 @@ Channel realtime private (Reverb) — semua juga mengecek akses outlet:
 | `outlet.{id}.tables` | admin, kasir, waiter |
 | `outlet.{id}.orders` | admin, kasir, waiter |
 | `outlet.{id}.cashier` | admin, kasir |
+| `outlet.{id}.waiter` | admin, waiter |
 
 `/broadcasting/auth` memakai `web` + `auth:sanctum` + lock/password middleware.
 Token Echo dikirim lewat header `Authorization: Bearer ...`; SPA memakai cookie
@@ -279,9 +280,10 @@ pelaku, alasan, dan waktu di Activitylog (`sensitive_action`, `action_type=cance
 
 Event realtime: `order.submitted` ke `outlet.{id}.orders`, `order.ticket.created` ke
 `outlet.{id}.kds.kitchen` / `outlet.{id}.kds.bar`, `order.status.changed` ke POS
-serta KDS station terkait, `payment.status.changed` ke POS serta layar meja, dan
-`cashier.payment.received` ke channel kasir saat QRIS lunas. Semuanya dikirim lewat
-queue `realtime` melalui Horizon.
+serta KDS station terkait, `payment.status.changed` ke POS serta layar meja,
+`cashier.payment.received` ke channel kasir saat QRIS lunas, dan
+`waiter.order.ready` ke channel waiter saat pesanan siap diantar. Semuanya dikirim
+lewat queue `realtime` melalui Horizon.
 
 ## Pajak, service charge & pembulatan
 
