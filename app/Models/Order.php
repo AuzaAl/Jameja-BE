@@ -33,6 +33,7 @@ use Spatie\Activitylog\Support\LogOptions;
  * @property int $rounding_increment Snapshot kelipatan pembulatan (rupiah)
  * @property int $rounding_amount Selisih pembulatan (rupiah, bisa negatif)
  * @property int $total_amount Total akhir (rupiah)
+ * @property int $paid_amount Nominal yang sudah dibayar (rupiah)
  * @property string|null $notes
  * @property Carbon|null $closed_at
  * @property Carbon $created_at
@@ -59,6 +60,7 @@ use Spatie\Activitylog\Support\LogOptions;
     'rounding_increment',
     'rounding_amount',
     'total_amount',
+    'paid_amount',
     'notes',
 ])]
 class Order extends Model
@@ -81,6 +83,7 @@ class Order extends Model
                 'tax_amount',
                 'rounding_amount',
                 'total_amount',
+                'paid_amount',
             ])
             ->logOnlyDirty()
             ->dontLogEmptyChanges();
@@ -142,6 +145,16 @@ class Order extends Model
         return $this->hasMany(Payment::class);
     }
 
+    /**
+     * Pembagian tagihan per item atau per orang ([11.6]).
+     *
+     * @return HasMany<BillSplit, $this>
+     */
+    public function billSplits(): HasMany
+    {
+        return $this->hasMany(BillSplit::class)->orderBy('sort_order')->orderBy('id');
+    }
+
     // ─── Helpers ──────────────────────────────────────────────────────────────
 
     /**
@@ -150,6 +163,19 @@ class Order extends Model
     public function isActive(): bool
     {
         return $this->status->isActive();
+    }
+
+    /**
+     * Sisa tagihan yang belum dibayar (rupiah).
+     */
+    public function remainingAmount(): int
+    {
+        return max(0, (int) $this->total_amount - (int) $this->paid_amount);
+    }
+
+    public function isFullyPaid(): bool
+    {
+        return $this->remainingAmount() === 0 && (int) $this->total_amount > 0;
     }
 
     /**
@@ -211,6 +237,7 @@ class Order extends Model
             'rounding_increment' => 'integer',
             'rounding_amount' => 'integer',
             'total_amount' => 'integer',
+            'paid_amount' => 'integer',
         ];
     }
 }

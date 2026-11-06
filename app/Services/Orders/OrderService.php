@@ -121,6 +121,10 @@ final class OrderService
                 abort(Response::HTTP_CONFLICT, 'Pesanan sudah dibayar dan tidak dapat ditambah item.');
             }
 
+            if ((int) $lockedOrder->paid_amount > 0) {
+                abort(Response::HTTP_CONFLICT, 'Pesanan sudah menerima pembayaran sebagian dan tidak dapat ditambah item.');
+            }
+
             if ($lockedOrder->payment_status === PaymentStatus::Pending) {
                 abort(Response::HTTP_CONFLICT, 'Pembayaran sedang diproses. Selesaikan atau tunggu pembayaran sebelum menambah item.');
             }

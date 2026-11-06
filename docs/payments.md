@@ -37,7 +37,11 @@ Jangan pernah mengirim server key ke frontend.
 |---|---|---|---|---|
 | GET | `/api/orders/{order}/payments` | Bearer/session | `orders.view` | Riwayat dan status pembayaran terbaru |
 | POST | `/api/orders/{order}/payments/qris` | Bearer/session | `payments.process` | Buat atau pakai ulang QRIS dinamis |
+| POST | `/api/orders/{order}/payments/manual` | Bearer/session | `payments.process` | Catat pembayaran cash/card/transfer |
 | POST | `/api/orders/{order}/payments/refund` | Bearer/session | `payments.refund` | Refund penuh pembayaran yang sudah lunas |
+| GET | `/api/orders/{order}/bill-splits` | Bearer/session | `orders.view` | Daftar pembagian tagihan |
+| POST | `/api/orders/{order}/bill-splits` | Bearer/session | `payments.process` | Bagi tagihan per item/per orang |
+| DELETE | `/api/orders/{order}/bill-splits` | Bearer/session | `payments.process` | Hapus pembagian tagihan |
 | POST | `/api/webhooks/payment` | publik + signature | - | Callback Midtrans |
 
 Contoh respons pembuatan QRIS:
@@ -85,12 +89,97 @@ Saat QRIS berubah menjadi `paid`, kasir menerima event tambahan
 dikirim sekali untuk transisi nyata ke `paid`; callback duplikat tidak mengirim
 notifikasi ulang.
 
+## Split bill ([11.6])
+
+Tagihan dapat dibagi per item atau per orang sebelum ada pembayaran. Semua nominal
+split dihitung di server dan dijamin berjumlah sama dengan `total_amount` order,
+termasuk diskon, service charge, pajak, dan pembulatan.
+
+Contoh split per item:
+
+```json
+{
+  "type": "item",
+  "splits": [
+    {
+      "label": "Budi",
+      "items": [{ "order_item_id": 12, "quantity": 2 }]
+    },
+    {
+      "label": "Sari",
+      "items": [{ "order_item_id": 13, "quantity": 1 }]
+    }
+  ]
+}
+```
+
+Contoh split per orang:
+
+```json
+{
+  "type": "person",
+  "person_count": 3,
+  "labels": ["Ayu", "Bima", "Citra"]
+}
+```
+
+Aturan:
+
+- Split hanya dapat dibuat saat order aktif, belum lunas, belum menerima pembayaran,
+  dan tidak memiliki QRIS pending.
+- Split per item harus mengalokasikan seluruh kuantitas setiap item.
+- Nominal split dialokasikan proporsional terhadap subtotal item; sisa pembulatan
+  dibagi ke split dengan pecahan terbesar. Split per orang dibagi rata dengan sisa
+  pembulatan maksimal satu rupiah per orang.
+- Membuat split baru akan mengganti split lama, tetapi ditolak (`409`) jika sudah ada
+  pembayaran pada order/split atau QRIS pending.
+- Setelah split ada, pembayaran wajib menyertakan `bill_split_id`.
+- `POST /payments/qris` dan `POST /payments/manual` menerima `bill_split_id` opsional
+  dan hanya menagih sisa split tersebut.
+
+## Pembayaran sebagian ([11.8])
+
+Kasir dapat mencatat pembayaran manual yang lebih kecil dari sisa tagihan. Nominal
+order yang sudah dibayar disimpan di `orders.paid_amount`, sedangkan sisa tagihan
+dihitung sebagai `total_amount - paid_amount`.
+
+```json
+{
+  "amount": 40000,
+  "method": "cash",
+  "bill_split_id": 5,
+  "reference": "CASH-001",
+  "notes": "DP tunai"
+}
+```
+
+`method` yang diterima: `cash`, `card`, `transfer`, `ewallet`, atau `other`.
+Pembayaran manual:
+
+- ditolak (`422`) jika nominal lebih besar dari sisa order/split;
+- ditolak (`409`) jika masih ada QRIS pending atau order sudah lunas;
+- otomatis mengubah status order menjadi `partially_paid` atau `paid`;
+- memperbarui `paid_amount` pada split terkait.
+
+QRIS juga memakai sisa tagihan sebagai nominal. Untuk order dengan split, QRIS hanya
+dibuat untuk sisa split yang dipilih. Settlement callback menambahkan nominal ke
+`orders.paid_amount` dan `bill_splits.paid_amount`.
+
+Setelah ada pembayaran sebagian, item tidak dapat ditambahkan dan order tidak dapat
+dibatalkan sampai pembayaran/refund diselesaikan.
+
 ## Alur status
 
 ```text
 UNPAID -> PENDING -> PAID
-                  -> FAILED -> PENDING (percobaan QRIS baru)
-                            -> PAID    (settlement terlambat)
+       -> PARTIALLY_PAID -> PENDING -> PAID
+                         -> FAILED  -> PENDING
+UNPAID -> PARTIALLY_PAID -> PAID        (pembayaran manual)
+UNPAID -> PAID                          (pembayaran manual penuh)
+PENDING -> FAILED -> PENDING (percobaan QRIS baru)
+                 -> PARTIALLY_PAID (order sudah punya pembayaran)
+PENDING -> PARTIALLY_PAID -> PAID
+FAILED -> PAID (settlement terlambat)
 PAID -> REFUNDED
 ```
 
@@ -103,8 +192,10 @@ PAID -> REFUNDED
 - Order yang sudah direfund penuh boleh dibatalkan untuk mengosongkan meja.
 - `PAID` tidak pernah diturunkan menjadi `FAILED` oleh callback terlambat.
 - Callback dengan nominal berbeda dari tagihan ditolak (`422`).
-- Item tidak dapat ditambahkan selama pembayaran `PENDING` atau setelah pembayaran
-  `PAID`/`REFUNDED`, agar nominal QR tidak berubah setelah transaksi dibuat.
+- Item tidak dapat ditambahkan selama pembayaran `PENDING`, setelah ada pembayaran
+  sebagian, atau setelah pembayaran `PAID`/`REFUNDED`, agar nominal tagihan tidak
+  berubah setelah transaksi dibuat.
+- Pembatalan order ditolak (`409`) jika sudah ada pembayaran sebagian.
 
 ## Refund penuh
 
@@ -123,6 +214,10 @@ membuat refund ganda. Status lokal baru berubah menjadi `REFUNDED` setelah Midtr
 mengonfirmasi refund. Jika gateway gagal atau belum mengonfirmasi, endpoint membalas
 `502`, payment tetap `PAID`, dan tidak ada data refund yang dicatat. Refund kedua
 untuk order yang sama dibalas `409`.
+
+Refund otomatis saat ini hanya mendukung order dengan tepat satu pembayaran lunas
+berprovider gateway. Order yang dibayar manual, sebagian, atau memakai beberapa
+pembayaran harus direfund manual; endpoint membalas `409`.
 
 Refund penuh mencatat `refunded_at`, `refund_reason`, `provider_refund_id`, dan
 `refund_response`, serta menulis Activitylog `sensitive_action` dengan
@@ -163,7 +258,12 @@ retry tanpa akhir, tetapi tidak membuat data apa pun dan dicatat sebagai warning
 
 ## Tabel
 
+- `orders.paid_amount`: akumulasi nominal yang sudah dibayar.
 - `payments`: satu baris per percobaan pembayaran, menyimpan nominal snapshot,
-  referensi provider, status, QR, waktu, respons mentah gateway, serta data refund
-  (`refunded_at`, `refund_reason`, `provider_refund_id`, `refund_response`).
+  referensi provider, status, QR, waktu, respons mentah gateway, data refund
+  (`refunded_at`, `refund_reason`, `provider_refund_id`, `refund_response`), serta
+  `bill_split_id`, `recorded_by`, `reference`, dan `notes` untuk pembayaran manual.
+- `bill_splits`: pembagian tagihan per item/per orang, menyimpan `amount` dan
+  `paid_amount` per split.
+- `bill_split_items`: item dan kuantitas yang dialokasikan ke split per item.
 - `payment_webhook_events`: audit callback dan kunci idempotensi.

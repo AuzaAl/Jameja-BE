@@ -139,6 +139,12 @@ final class OrderStatusService
                 return null;
             }
 
+            if ((int) $lockedOrder->paid_amount > 0) {
+                $conflict = 'Pesanan sudah menerima pembayaran sebagian. Selesaikan refund sebelum membatalkan pesanan.';
+
+                return null;
+            }
+
             $conflict = $this->payments->cancelPendingForOrder($lockedOrder);
 
             if ($conflict !== null) {

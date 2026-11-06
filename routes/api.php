@@ -9,6 +9,7 @@ use App\Http\Controllers\Api\Auth\MeController;
 use App\Http\Controllers\Api\Auth\PinLoginController;
 use App\Http\Controllers\Api\Auth\ResetPasswordController;
 use App\Http\Controllers\Api\Auth\UnlockController;
+use App\Http\Controllers\Api\BillSplitController;
 use App\Http\Controllers\Api\DiningTableController;
 use App\Http\Controllers\Api\DiningTableQrController;
 use App\Http\Controllers\Api\MenuCategoryController;
@@ -127,8 +128,18 @@ Route::middleware(['auth:sanctum', 'session.unlocked', 'password.changed'])->gro
             ->middleware('can:orders.view');
         Route::post('/orders/{order}/payments/qris', [PaymentController::class, 'createQris'])
             ->middleware(['can:payments.process', 'idempotency']);
+        Route::post('/orders/{order}/payments/manual', [PaymentController::class, 'recordManual'])
+            ->middleware(['can:payments.process', 'idempotency']);
         Route::post('/orders/{order}/payments/refund', [PaymentController::class, 'refund'])
             ->middleware(['can:payments.refund', 'idempotency']);
+
+        // Split bill per item/per orang dan pembayaran sebagian ([11.6], [11.8]).
+        Route::get('/orders/{order}/bill-splits', [BillSplitController::class, 'index'])
+            ->middleware('can:orders.view');
+        Route::post('/orders/{order}/bill-splits', [BillSplitController::class, 'store'])
+            ->middleware(['can:payments.process', 'idempotency']);
+        Route::delete('/orders/{order}/bill-splits', [BillSplitController::class, 'destroy'])
+            ->middleware(['can:payments.process', 'idempotency']);
 
         // Operational tax, service charge, and rounding settings ([10.11]).
         Route::middleware('can:outlets.manage')->group(function () {

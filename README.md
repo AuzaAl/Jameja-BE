@@ -314,7 +314,7 @@ Respons order menyertakan `service_charge_percent`, `service_charge_amount`,
 (`rounding_amount` bisa negatif bila dibulatkan ke bawah). Pajak dihitung setelah
 service charge, dan seluruh nominal disimpan sebagai integer rupiah.
 
-## Pembayaran QRIS
+## Pembayaran QRIS, Split Bill, dan Pembayaran Sebagian
 
 Pembayaran memakai Midtrans Core API QRIS dinamis melalui kontrak
 `PaymentGateway`. Kasir membuat QR dari endpoint order; status `paid` hanya dapat
@@ -323,17 +323,27 @@ diproses berkali-kali dan pembayaran gagal tidak menutup sesi meja. QR lama
 direkonsiliasi dan dibatalkan di gateway sebelum QR pengganti dibuat. Pembatalan
 order juga menolak (`502`/`409`) bila QRIS pending belum dapat dipastikan batal.
 
+Tagihan dapat dibagi per item atau per orang sebelum ada pembayaran, dan kasir dapat
+mencatat pembayaran manual sebagian. Nominal split dihitung server-side dan selalu
+berjumlah sama dengan total order. `orders.paid_amount` menyimpan akumulasi
+pembayaran, sedangkan status order dapat menjadi `partially_paid` sampai lunas.
+
 | Method | Endpoint | Permission | Keterangan |
 |---|---|---|---|
 | GET | `/api/orders/{order}/payments` | `orders.view` | Riwayat/status pembayaran |
 | POST | `/api/orders/{order}/payments/qris` | `payments.process` | Buat/pakai ulang QRIS |
+| POST | `/api/orders/{order}/payments/manual` | `payments.process` | Catat pembayaran cash/card |
 | POST | `/api/orders/{order}/payments/refund` | `payments.refund` | Refund penuh pembayaran lunas |
+| GET | `/api/orders/{order}/bill-splits` | `orders.view` | Daftar split bill |
+| POST | `/api/orders/{order}/bill-splits` | `payments.process` | Bagi tagihan per item/orang |
+| DELETE | `/api/orders/{order}/bill-splits` | `payments.process` | Hapus split bill |
 | POST | `/api/webhooks/payment` | publik + signature | Callback Midtrans |
 
-Refund penuh hanya tersedia untuk admin (`payments.refund`). Status baru menjadi
-`refunded` setelah Midtrans mengonfirmasi refund; kegagalan gateway membalas `502`
-dan pembayaran tetap `paid`. Refund dicatat di Activitylog, dan order yang sudah
-direfund boleh dibatalkan.
+Refund penuh otomatis hanya tersedia untuk admin (`payments.refund`) pada order
+dengan satu pembayaran gateway. Status baru menjadi `refunded` setelah Midtrans
+mengonfirmasi refund; kegagalan gateway membalas `502` dan pembayaran tetap `paid`.
+Refund dicatat di Activitylog, dan order yang sudah direfund boleh dibatalkan.
+Pembayaran manual, sebagian, atau majemuk harus direfund manual.
 
 Perubahan status pembayaran dikirim realtime sebagai `payment.status.changed` ke
 channel `outlet.{id}.orders` dan `outlet.{id}.tables`. Saat pelanggan menyelesaikan

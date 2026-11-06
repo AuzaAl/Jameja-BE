@@ -8,6 +8,7 @@ use App\Events\CashierPaymentReceived;
 use App\Events\PaymentStatusChanged;
 use App\Exceptions\Payments\InvalidPaymentNotificationException;
 use App\Exceptions\Payments\PaymentGatewayException;
+use App\Models\BillSplit;
 use App\Models\Order;
 use App\Models\Payment;
 use App\Models\User;
@@ -32,12 +33,12 @@ final class PaymentService
         private readonly SensitiveActionLogger $activityLogger,
     ) {}
 
-    public function createQris(Order $order): Payment
+    public function createQris(Order $order, ?int $billSplitId = null): Payment
     {
         $provider = $this->gateway->name();
 
         /** @var array{payment: Payment, reuse: bool, expired: bool} $prepared */
-        $prepared = DB::transaction(function () use ($order, $provider): array {
+        $prepared = DB::transaction(function () use ($order, $provider, $billSplitId): array {
             /** @var Order $lockedOrder */
             $lockedOrder = Order::query()
                 ->whereKey($order->getKey())
@@ -56,6 +57,15 @@ final class PaymentService
                 abort(Response::HTTP_UNPROCESSABLE_ENTITY, 'Total tagihan harus lebih dari 0.');
             }
 
+            $lockedSplit = $this->lockSplitForPayment($lockedOrder, $billSplitId);
+            $payableAmount = $lockedSplit?->remainingAmount() ?? $lockedOrder->remainingAmount();
+
+            if ($payableAmount <= 0) {
+                abort(Response::HTTP_CONFLICT, $lockedSplit !== null
+                    ? 'Split tagihan ini sudah lunas.'
+                    : 'Pesanan ini sudah dibayar.');
+            }
+
             /** @var Payment|null $existing */
             $existing = $lockedOrder->payments()
                 ->where('provider', $provider)
@@ -65,6 +75,14 @@ final class PaymentService
                 ->first();
 
             if ($existing !== null) {
+                $existingSplitId = $existing->bill_split_id === null
+                    ? null
+                    : (int) $existing->bill_split_id;
+
+                if ($existingSplitId !== $lockedSplit?->getKey()) {
+                    abort(Response::HTTP_CONFLICT, 'Masih ada QRIS pending untuk split tagihan lain.');
+                }
+
                 if ($existing->expires_at === null || $existing->expires_at->isFuture()) {
                     if ($existing->qr_url === null && $existing->qr_string === null) {
                         abort(Response::HTTP_CONFLICT, 'Pembayaran QRIS sedang dibuat. Silakan coba lagi.');
@@ -80,11 +98,12 @@ final class PaymentService
 
             /** @var Payment $payment */
             $payment = $lockedOrder->payments()->create([
+                'bill_split_id' => $lockedSplit?->getKey(),
                 'provider' => $provider,
                 'provider_order_id' => sprintf('%s-%02d', $lockedOrder->code, $sequence),
                 'method' => 'qris',
                 'status' => PaymentStatus::Pending,
-                'amount' => $lockedOrder->total_amount,
+                'amount' => $payableAmount,
                 'currency' => 'IDR',
                 'expires_at' => now()->addMinutes(max(1, (int) config(
                     'payment.gateways.'.$provider.'.qris_expiry_minutes',
@@ -109,6 +128,92 @@ final class PaymentService
         }
 
         return $this->chargeQris($payment);
+    }
+
+    /**
+     * Catat pembayaran manual/cash yang diterima kasir ([11.8]).
+     *
+     * Nominal boleh kurang dari sisa tagihan untuk mendukung pembayaran
+     * sebagian, tetapi tidak boleh melebihi sisa order atau split terkait.
+     */
+    public function recordManualPayment(
+        Order $order,
+        User $recordedBy,
+        int $amount,
+        string $method,
+        ?int $billSplitId = null,
+        ?string $reference = null,
+        ?string $notes = null,
+    ): Payment {
+        return DB::transaction(function () use (
+            $order,
+            $recordedBy,
+            $amount,
+            $method,
+            $billSplitId,
+            $reference,
+            $notes,
+        ): Payment {
+            /** @var Order $lockedOrder */
+            $lockedOrder = Order::query()
+                ->whereKey($order->getKey())
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if (! $lockedOrder->status->isActive()) {
+                abort(Response::HTTP_CONFLICT, 'Pesanan sudah tidak aktif dan tidak dapat dibayar.');
+            }
+
+            if ($lockedOrder->payment_status->isSettled()) {
+                abort(Response::HTTP_CONFLICT, 'Pesanan ini sudah dibayar.');
+            }
+
+            if ($amount <= 0) {
+                abort(Response::HTTP_UNPROCESSABLE_ENTITY, 'Nominal pembayaran harus lebih dari 0.');
+            }
+
+            if ($lockedOrder->payments()
+                ->where('status', PaymentStatus::Pending->value)
+                ->exists()) {
+                abort(Response::HTTP_CONFLICT, 'Selesaikan QRIS pending terlebih dahulu.');
+            }
+
+            $lockedSplit = $this->lockSplitForPayment($lockedOrder, $billSplitId);
+            $payableAmount = $lockedSplit?->remainingAmount() ?? $lockedOrder->remainingAmount();
+
+            if ($payableAmount <= 0) {
+                abort(Response::HTTP_CONFLICT, $lockedSplit !== null
+                    ? 'Split tagihan ini sudah lunas.'
+                    : 'Pesanan ini sudah dibayar.');
+            }
+
+            if ($amount > $payableAmount) {
+                abort(Response::HTTP_UNPROCESSABLE_ENTITY, $lockedSplit !== null
+                    ? 'Nominal pembayaran melebihi sisa split tagihan.'
+                    : 'Nominal pembayaran melebihi sisa tagihan.');
+            }
+
+            $sequence = $lockedOrder->payments()->count() + 1;
+
+            /** @var Payment $payment */
+            $payment = $lockedOrder->payments()->create([
+                'bill_split_id' => $lockedSplit?->getKey(),
+                'provider' => 'manual',
+                'provider_order_id' => sprintf('MAN-%s-%02d', $lockedOrder->code, $sequence),
+                'method' => $method,
+                'status' => PaymentStatus::Paid,
+                'amount' => $amount,
+                'currency' => 'IDR',
+                'reference' => $reference,
+                'notes' => $notes,
+                'recorded_by' => $recordedBy->getKey(),
+                'paid_at' => now(),
+            ]);
+
+            $this->applySettledPayment($lockedOrder, $payment);
+
+            return $payment->refresh();
+        });
     }
 
     /**
@@ -160,6 +265,17 @@ final class PaymentService
 
             if ($lockedOrder->payment_status !== PaymentStatus::Paid) {
                 abort(Response::HTTP_CONFLICT, 'Hanya pesanan yang sudah lunas yang dapat direfund.');
+            }
+
+            $paidPaymentCount = $lockedOrder->payments()
+                ->where('status', PaymentStatus::Paid->value)
+                ->count();
+
+            if ($paidPaymentCount !== 1) {
+                abort(
+                    Response::HTTP_CONFLICT,
+                    'Refund otomatis hanya tersedia untuk satu pembayaran penuh. Proses refund manual diperlukan.',
+                );
             }
 
             /** @var Payment|null $lockedPayment */
@@ -288,7 +404,11 @@ final class PaymentService
             );
         }
 
-        return $this->createQris($order);
+        $billSplitId = $payment->bill_split_id === null
+            ? null
+            : (int) $payment->bill_split_id;
+
+        return $this->createQris($order, $billSplitId);
     }
 
     private function chargeQris(Payment $payment): Payment
@@ -483,7 +603,7 @@ final class PaymentService
                 'failure_reason' => $reason,
             ])->save();
 
-            $this->applyStatus($order, PaymentStatus::Failed, $lockedPayment);
+            $this->applyStatus($order, $this->statusAfterFailedPayment($order), $lockedPayment);
         });
     }
 
@@ -527,9 +647,125 @@ final class PaymentService
         }
 
         $payment->forceFill($attributes)->save();
-        $this->applyStatus($order, $target, $payment);
+
+        match ($target) {
+            PaymentStatus::Paid => $this->applySettledPayment($order, $payment),
+            PaymentStatus::Refunded => $this->applyRefundedPayment($order, $payment),
+            PaymentStatus::Failed => $this->applyStatus(
+                $order,
+                $this->statusAfterFailedPayment($order),
+                $payment,
+            ),
+            default => $this->applyStatus($order, $target, $payment),
+        };
 
         return true;
+    }
+
+    private function lockSplitForPayment(Order $order, ?int $billSplitId): ?BillSplit
+    {
+        $hasSplits = $order->billSplits()->exists();
+
+        if ($billSplitId === null) {
+            if ($hasSplits) {
+                abort(Response::HTTP_UNPROCESSABLE_ENTITY, 'Pilih split tagihan yang akan dibayar.');
+            }
+
+            return null;
+        }
+
+        if (! $hasSplits) {
+            abort(Response::HTTP_UNPROCESSABLE_ENTITY, 'Pesanan ini tidak memiliki split tagihan.');
+        }
+
+        /** @var BillSplit|null $split */
+        $split = BillSplit::query()
+            ->whereKey($billSplitId)
+            ->where('order_id', $order->getKey())
+            ->lockForUpdate()
+            ->first();
+
+        if ($split === null) {
+            abort(Response::HTTP_NOT_FOUND, 'Split tagihan tidak ditemukan pada pesanan ini.');
+        }
+
+        return $split;
+    }
+
+    private function applySettledPayment(Order $order, Payment $payment): void
+    {
+        if ($payment->bill_split_id !== null) {
+            /** @var BillSplit|null $split */
+            $split = BillSplit::query()
+                ->whereKey($payment->bill_split_id)
+                ->lockForUpdate()
+                ->first();
+
+            if ($split !== null) {
+                $split->forceFill([
+                    'paid_amount' => min(
+                        (int) $split->amount,
+                        (int) $split->paid_amount + (int) $payment->amount,
+                    ),
+                ])->save();
+            }
+        }
+
+        $order->forceFill([
+            'paid_amount' => min(
+                (int) $order->total_amount,
+                (int) $order->paid_amount + (int) $payment->amount,
+            ),
+        ])->save();
+
+        $this->applyStatus($order, $this->statusForPaidAmount($order), $payment);
+    }
+
+    private function applyRefundedPayment(Order $order, Payment $payment): void
+    {
+        if ($payment->bill_split_id !== null) {
+            /** @var BillSplit|null $split */
+            $split = BillSplit::query()
+                ->whereKey($payment->bill_split_id)
+                ->lockForUpdate()
+                ->first();
+
+            if ($split !== null) {
+                $split->forceFill([
+                    'paid_amount' => max(0, (int) $split->paid_amount - (int) $payment->amount),
+                ])->save();
+            }
+        }
+
+        $order->forceFill([
+            'paid_amount' => max(0, (int) $order->paid_amount - (int) $payment->amount),
+        ])->save();
+
+        $target = (int) $order->paid_amount <= 0
+            ? PaymentStatus::Refunded
+            : $this->statusForPaidAmount($order);
+
+        $this->applyStatus($order, $target, $payment);
+    }
+
+    private function statusForPaidAmount(Order $order): PaymentStatus
+    {
+        if ((int) $order->total_amount > 0 && (int) $order->paid_amount >= (int) $order->total_amount) {
+            return PaymentStatus::Paid;
+        }
+
+        if ((int) $order->paid_amount > 0) {
+            return PaymentStatus::PartiallyPaid;
+        }
+
+        return PaymentStatus::Unpaid;
+    }
+
+    private function statusAfterFailedPayment(Order $order): PaymentStatus
+    {
+        return (int) $order->paid_amount > 0
+            ? PaymentStatus::PartiallyPaid
+            : PaymentStatus::Failed;
     }
 
     private function applyStatus(Order $order, PaymentStatus $target, Payment $payment): bool

@@ -34,6 +34,8 @@ class OrderResource extends JsonResource
             'rounding_increment' => $this->rounding_increment,
             'rounding_amount' => $this->rounding_amount,
             'total_amount' => $this->total_amount,
+            'paid_amount' => $this->paid_amount,
+            'remaining_amount' => $this->remainingAmount(),
             'notes' => $this->notes,
             'items' => $this->whenLoaded(
                 'items',
@@ -55,6 +57,10 @@ class OrderResource extends JsonResource
                 ],
             ),
             'closed_at' => $this->closed_at?->toIso8601String(),
+            'bill_splits' => $this->whenLoaded(
+                'billSplits',
+                fn () => BillSplitResource::collection($this->billSplits),
+            ),
             'created_at' => $this->created_at->toIso8601String(),
             'updated_at' => $this->updated_at->toIso8601String(),
         ];

@@ -13,6 +13,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 /**
  * @property int $id
  * @property int $order_id
+ * @property int|null $bill_split_id
+ * @property int|null $recorded_by
  * @property string $provider
  * @property string $provider_order_id
  * @property string|null $provider_transaction_id
@@ -20,6 +22,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property PaymentStatus $status
  * @property int $amount
  * @property string $currency
+ * @property string|null $reference
+ * @property string|null $notes
  * @property string|null $qr_string
  * @property string|null $qr_url
  * @property Carbon|null $expires_at
@@ -38,6 +42,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  */
 #[Fillable([
     'order_id',
+    'bill_split_id',
+    'recorded_by',
     'provider',
     'provider_order_id',
     'provider_transaction_id',
@@ -45,6 +51,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
     'status',
     'amount',
     'currency',
+    'reference',
+    'notes',
     'qr_string',
     'qr_url',
     'expires_at',
@@ -71,12 +79,30 @@ class Payment extends Model
     }
 
     /**
+     * @return BelongsTo<BillSplit, $this>
+     */
+    public function billSplit(): BelongsTo
+    {
+        return $this->belongsTo(BillSplit::class);
+    }
+
+    /**
+     * @return BelongsTo<User, $this>
+     */
+    public function recordedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'recorded_by');
+    }
+
+    /**
      * @return array<string, string>
      */
     protected function casts(): array
     {
         return [
             'status' => PaymentStatus::class,
+            'bill_split_id' => 'integer',
+            'recorded_by' => 'integer',
             'amount' => 'integer',
             'expires_at' => 'datetime',
             'paid_at' => 'datetime',

@@ -10,6 +10,9 @@ enum PaymentStatus: string
     /** Pembayaran sedang diproses (menunggu konfirmasi gateway). */
     case Pending = 'pending';
 
+    /** Sebagian tagihan sudah dibayar, sisa masih ada ([11.8]). */
+    case PartiallyPaid = 'partially_paid';
+
     /** Pembayaran berhasil dikonfirmasi. */
     case Paid = 'paid';
 
@@ -24,6 +27,7 @@ enum PaymentStatus: string
         return match ($this) {
             self::Unpaid => 'Belum Dibayar',
             self::Pending => 'Menunggu Konfirmasi',
+            self::PartiallyPaid => 'Dibayar Sebagian',
             self::Paid => 'Lunas',
             self::Refunded => 'Dikembalikan',
             self::Failed => 'Gagal',
@@ -59,9 +63,10 @@ enum PaymentStatus: string
     public function nextStatuses(): array
     {
         return match ($this) {
-            self::Unpaid => [self::Pending],
-            self::Pending => [self::Paid, self::Failed],
-            self::Failed => [self::Pending, self::Paid],
+            self::Unpaid => [self::Pending, self::PartiallyPaid, self::Paid],
+            self::Pending => [self::PartiallyPaid, self::Paid, self::Failed],
+            self::PartiallyPaid => [self::Pending, self::Paid, self::Failed],
+            self::Failed => [self::Pending, self::PartiallyPaid, self::Paid],
             self::Paid => [self::Refunded],
             self::Refunded => [],
         };
