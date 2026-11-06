@@ -60,6 +60,7 @@ final class OrderService
             $order = Order::query()->create([
                 'outlet_id' => $lockedTable->outlet_id,
                 'dining_table_id' => $lockedTable->getKey(),
+                'table_group_id' => $lockedTable->table_group_id,
                 'opened_by' => $openedBy?->getKey(),
                 'opened_via' => $openedVia,
                 'code' => OrderCode::generate(),
@@ -78,10 +79,27 @@ final class OrderService
             $previousTableStatus = $lockedTable->status;
             $lockedTable->update(['status' => DiningTableStatus::Ordering]);
 
+            $otherGroupTables = [];
+            if ($lockedTable->table_group_id !== null) {
+                /** @var Collection<int, DiningTable> $otherTables */
+                $otherTables = DiningTable::query()
+                    ->where('table_group_id', $lockedTable->table_group_id)
+                    ->where('id', '!=', $lockedTable->id)
+                    ->lockForUpdate()
+                    ->get();
+
+                foreach ($otherTables as $otherTable) {
+                    $otherPrev = $otherTable->status;
+                    $otherTable->update(['status' => DiningTableStatus::Ordering]);
+                    $otherGroupTables[] = ['table' => $otherTable, 'previous' => $otherPrev];
+                }
+            }
+
             return [
                 'order' => $order,
                 'items' => $createdItems,
                 'previous_table_status' => $previousTableStatus,
+                'other_group_tables' => $otherGroupTables,
             ];
         });
 
@@ -93,6 +111,10 @@ final class OrderService
         $createdItems = $result['items'];
 
         event(new TableStatusChanged($table, $result['previous_table_status'], $order));
+
+        foreach ($result['other_group_tables'] ?? [] as $item) {
+            event(new TableStatusChanged($item['table'], $item['previous'], $order));
+        }
 
         $this->dispatchOrderEvents($order, $createdItems);
 

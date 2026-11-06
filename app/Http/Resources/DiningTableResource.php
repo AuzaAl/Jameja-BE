@@ -31,6 +31,9 @@ class DiningTableResource extends JsonResource
             'capacity' => $this->capacity,
             'status' => $this->status->value,
             'status_label' => $this->status->label(),
+            'table_group_id' => $this->table_group_id,
+            'is_grouped' => $this->isGrouped(),
+            'table_group' => new TableGroupResource($this->whenLoaded('tableGroup')),
             'is_active' => $this->is_active,
             'qr_token' => $this->when($canManage, fn () => $this->qr_token),
             'qr_payload' => $this->when(

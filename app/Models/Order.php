@@ -18,6 +18,7 @@ use Spatie\Activitylog\Support\LogOptions;
  * @property int $id
  * @property int $outlet_id
  * @property int $dining_table_id
+ * @property int|null $table_group_id
  * @property int|null $opened_by User (kasir/waiter) yang membuka sesi meja
  * @property string $opened_via Sumber sesi: staff atau qr
  * @property int|null $closed_by User yang menutup sesi meja
@@ -44,6 +45,7 @@ use Spatie\Activitylog\Support\LogOptions;
 #[Fillable([
     'outlet_id',
     'dining_table_id',
+    'table_group_id',
     'opened_by',
     'opened_via',
     'closed_by',
@@ -77,6 +79,7 @@ class Order extends Model
             ->logOnly([
                 'status',
                 'payment_status',
+                'table_group_id',
                 'subtotal',
                 'discount_amount',
                 'service_charge_amount',
@@ -105,6 +108,14 @@ class Order extends Model
     public function diningTable(): BelongsTo
     {
         return $this->belongsTo(DiningTable::class);
+    }
+
+    /**
+     * @return BelongsTo<TableGroup, $this>
+     */
+    public function tableGroup(): BelongsTo
+    {
+        return $this->belongsTo(TableGroup::class);
     }
 
     /**
@@ -227,6 +238,7 @@ class Order extends Model
         return [
             'status' => OrderStatus::class,
             'payment_status' => PaymentStatus::class,
+            'table_group_id' => 'integer',
             'closed_at' => 'datetime',
             'subtotal' => 'integer',
             'discount_amount' => 'integer',

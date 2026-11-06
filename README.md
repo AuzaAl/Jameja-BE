@@ -250,6 +250,37 @@ Setiap perubahan status meja disiarkan ke channel privat
 `outlet.{id}.tables` sebagai event `table.status.changed` berisi status baru,
 status sebelumnya, dan `session_id` (Reverb).
 
+## Gabung meja (Table Groups)
+
+Kasir dan waiter dapat menggabungkan dua atau lebih meja (`table_ids`) menjadi satu
+grup meja untuk rombongan tamu. Satu grup meja berbagi satu sesi pesanan aktif yang
+sama (`table_group_id`).
+
+| Method | Endpoint | Permission | Keterangan |
+|---|---|---|---|
+| GET | `/api/table-groups` | `tables.view` | Daftar grup meja outlet (filter: `status`) |
+| GET | `/api/table-groups/{tableGroup}` | `tables.view` | Detail grup meja, daftar meja, dan sesi aktif |
+| POST | `/api/table-groups` | `orders.create` | Gabungkan 2+ meja menjadi satu grup baru |
+| POST | `/api/table-groups/{tableGroup}/tables` | `orders.create` | Tambah meja tersedia ke grup meja aktif |
+| DELETE | `/api/table-groups/{tableGroup}/tables/{table}` | `orders.create` | Lepaskan satu meja dari grup meja |
+| POST | `/api/table-groups/{tableGroup}/dissolve` | `orders.create` | Bubarkan grup meja secara manual |
+
+Aturan penggabungan meja:
+- Minimal 2 meja dalam satu outlet yang sama.
+- Meja dapat digabungkan saat semua meja masih tersedia (`available`), atau saat
+  maksimal **satu** meja sudah memiliki sesi aktif. Meja lainnya yang digabungkan wajib
+  berstatus `available`.
+- Jika salah satu meja sudah memiliki sesi aktif, sesi tersebut otomatis menjadi sesi
+  bersama grup, dan status meja-meja anggota diselaraskan (misal `occupied`).
+- Menambahkan meja baru ke grup aktif menyelaraskan status meja baru dengan grup.
+- Melepaskan meja dari grup mengembalikan meja tersebut ke status `available`. Jika
+  meja yang tersisa di grup kurang dari 2 meja, grup meja otomatis ditutup.
+- Menutup sesi meja lunas (`POST /api/tables/{table}/close`) atau membatalkan pesanan
+  pada meja grup otomatis menutup grup meja dan mengembalikan seluruh meja anggota
+  ke status `available`.
+- Setiap sinkronisasi status meja pada grup disiarkan secara realtime melalui event
+  `table.status.changed`.
+
 ## Pesanan & KDS
 
 Order tetap menjadi satu bill/sesi per meja. Item pesanan disimpan di `order_items`

@@ -106,10 +106,10 @@ class TableSessionController
             return ApiResponse::notFound('Meja tidak ditemukan pada outlet aktif.');
         }
 
-        $table->load('area');
+        $table->load(['area', 'tableGroup.tables']);
 
         /** @var Order|null $activeSession */
-        $activeSession = $table->activeOrder()->with('openedBy')->first();
+        $activeSession = $table->activeSession()?->load('openedBy');
         $orders = $table->orders()->with('openedBy')->latest('id')->limit(20)->get();
 
         $unpaidTotal = (int) $orders

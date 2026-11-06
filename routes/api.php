@@ -24,6 +24,7 @@ use App\Http\Controllers\Api\QrSessionController;
 use App\Http\Controllers\Api\SensitiveActionController;
 use App\Http\Controllers\Api\StaffUserController;
 use App\Http\Controllers\Api\StationController;
+use App\Http\Controllers\Api\TableGroupController;
 use App\Http\Controllers\Api\TableSessionController;
 use App\Http\Resources\UserResource;
 use App\Support\ApiResponse;
@@ -116,6 +117,20 @@ Route::middleware(['auth:sanctum', 'session.unlocked', 'password.changed'])->gro
             ->middleware('can:orders.create');
         Route::put('/tables/{table}/status', [TableSessionController::class, 'updateStatus'])
             ->middleware('can:orders.edit');
+
+        // Table groups (Gabung Meja)
+        Route::middleware('can:tables.view')->group(function () {
+            Route::get('/table-groups', [TableGroupController::class, 'index']);
+            Route::get('/table-groups/{tableGroup}', [TableGroupController::class, 'show']);
+        });
+        Route::post('/table-groups', [TableGroupController::class, 'store'])
+            ->middleware('can:orders.create');
+        Route::post('/table-groups/{tableGroup}/tables', [TableGroupController::class, 'addTable'])
+            ->middleware('can:orders.create');
+        Route::delete('/table-groups/{tableGroup}/tables/{table}', [TableGroupController::class, 'removeTable'])
+            ->middleware('can:orders.create');
+        Route::post('/table-groups/{tableGroup}/dissolve', [TableGroupController::class, 'dissolve'])
+            ->middleware('can:orders.create');
 
         // Order lifecycle ([08.1]-[08.9])
         Route::post('/orders', [OrderController::class, 'store'])

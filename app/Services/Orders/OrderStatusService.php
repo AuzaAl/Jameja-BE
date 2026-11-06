@@ -5,11 +5,13 @@ namespace App\Services\Orders;
 use App\Enums\DiningTableStatus;
 use App\Enums\OrderStatus;
 use App\Enums\PaymentStatus;
+use App\Enums\TableGroupStatus;
 use App\Events\OrderStatusChanged;
 use App\Events\TableStatusChanged;
 use App\Events\WaiterOrderReady;
 use App\Models\DiningTable;
 use App\Models\Order;
+use App\Models\TableGroup;
 use App\Models\User;
 use App\Services\Audit\SensitiveActionLogger;
 use App\Services\Payments\PaymentService;
@@ -79,6 +81,24 @@ final class OrderStatusService
                 $lockedTable->update(['status' => $targetTableStatus]);
             }
 
+            $otherGroupTables = [];
+            if ($tableChanged && $lockedOrder->table_group_id !== null) {
+                /** @var \Illuminate\Database\Eloquent\Collection<int, DiningTable> $otherTables */
+                $otherTables = DiningTable::query()
+                    ->where('table_group_id', $lockedOrder->table_group_id)
+                    ->where('id', '!=', $lockedTable->id)
+                    ->lockForUpdate()
+                    ->get();
+
+                foreach ($otherTables as $otherTable) {
+                    $otherPrev = $otherTable->status;
+                    if ($otherPrev !== $targetTableStatus) {
+                        $otherTable->update(['status' => $targetTableStatus]);
+                        $otherGroupTables[] = ['table' => $otherTable, 'previous' => $otherPrev];
+                    }
+                }
+            }
+
             return [
                 'order' => $lockedOrder->fresh(),
                 'table' => $lockedTable->fresh(),
@@ -86,6 +106,7 @@ final class OrderStatusService
                 'previous_table_status' => $previousTableStatus,
                 'changed' => true,
                 'table_changed' => $tableChanged,
+                'other_group_tables' => $otherGroupTables,
             ];
         });
 
@@ -104,6 +125,10 @@ final class OrderStatusService
             /** @var DiningTable $table */
             $table = $result['table'];
             event(new TableStatusChanged($table, $result['previous_table_status'], $updatedOrder));
+        }
+
+        foreach ($result['other_group_tables'] ?? [] as $item) {
+            event(new TableStatusChanged($item['table'], $item['previous'], $updatedOrder));
         }
 
         return $updatedOrder->load(['items', 'openedBy', 'diningTable']);
@@ -153,6 +178,36 @@ final class OrderStatusService
 
             $previousOrderStatus = $lockedOrder->status;
             $previousTableStatus = $lockedTable->status;
+            $otherGroupTables = [];
+
+            if ($lockedOrder->table_group_id !== null) {
+                TableGroup::query()
+                    ->whereKey($lockedOrder->table_group_id)
+                    ->lockForUpdate()
+                    ->update([
+                        'status' => TableGroupStatus::Closed,
+                        'closed_at' => now(),
+                    ]);
+
+                /** @var \Illuminate\Database\Eloquent\Collection<int, DiningTable> $otherTables */
+                $otherTables = DiningTable::query()
+                    ->where('table_group_id', $lockedOrder->table_group_id)
+                    ->where('id', '!=', $lockedTable->id)
+                    ->lockForUpdate()
+                    ->get();
+
+                foreach ($otherTables as $otherTable) {
+                    $otherPrev = $otherTable->status;
+                    $otherTable->update([
+                        'table_group_id' => null,
+                        'status' => DiningTableStatus::Available,
+                    ]);
+                    $otherGroupTables[] = ['table' => $otherTable, 'previous' => $otherPrev];
+                }
+
+                $lockedTable->table_group_id = null;
+                $lockedOrder->table_group_id = null;
+            }
 
             $lockedOrder->forceFill([
                 'status' => OrderStatus::Cancelled,
@@ -160,10 +215,11 @@ final class OrderStatusService
                 'closed_at' => now(),
             ])->save();
 
-            $tableChanged = $lockedTable->status !== DiningTableStatus::Available;
+            $tableChanged = $lockedTable->status !== DiningTableStatus::Available || $lockedTable->isDirty('table_group_id');
 
             if ($tableChanged) {
-                $lockedTable->update(['status' => DiningTableStatus::Available]);
+                $lockedTable->status = DiningTableStatus::Available;
+                $lockedTable->save();
             }
 
             return [
@@ -172,6 +228,7 @@ final class OrderStatusService
                 'previous_order_status' => $previousOrderStatus,
                 'previous_table_status' => $previousTableStatus,
                 'table_changed' => $tableChanged,
+                'other_group_tables' => $otherGroupTables,
             ];
         });
 
@@ -197,6 +254,12 @@ final class OrderStatusService
             /** @var DiningTable $table */
             $table = $result['table'];
             event(new TableStatusChanged($table, $result['previous_table_status'], $cancelledOrder));
+        }
+
+        foreach ($result['other_group_tables'] ?? [] as $item) {
+            if ($item['previous'] !== DiningTableStatus::Available) {
+                event(new TableStatusChanged($item['table'], $item['previous'], null));
+            }
         }
 
         return [
