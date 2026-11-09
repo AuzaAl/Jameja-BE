@@ -112,7 +112,7 @@ final class OrderService
 
         event(new TableStatusChanged($table, $result['previous_table_status'], $order));
 
-        foreach ($result['other_group_tables'] ?? [] as $item) {
+        foreach ($result['other_group_tables'] as $item) {
             event(new TableStatusChanged($item['table'], $item['previous'], $order));
         }
 
@@ -170,6 +170,27 @@ final class OrderService
                 $lockedTable->update(['status' => DiningTableStatus::Ordering]);
             }
 
+            $otherGroupTables = [];
+            if ($lockedOrder->table_group_id !== null) {
+                /** @var Collection<int, DiningTable> $otherTables */
+                $otherTables = DiningTable::query()
+                    ->where('table_group_id', $lockedOrder->table_group_id)
+                    ->where('id', '!=', $lockedTable->id)
+                    ->lockForUpdate()
+                    ->get();
+
+                $targetStatus = $lockedTable->status;
+
+                foreach ($otherTables as $otherTable) {
+                    $otherPrev = $otherTable->status;
+
+                    if ($otherPrev !== $targetStatus) {
+                        $otherTable->update(['status' => $targetStatus]);
+                        $otherGroupTables[] = ['table' => $otherTable, 'previous' => $otherPrev];
+                    }
+                }
+            }
+
             return [
                 'order' => $lockedOrder->fresh(),
                 'table' => $lockedTable->fresh(),
@@ -178,6 +199,7 @@ final class OrderService
                 'previous_table_status' => $previousTableStatus,
                 'order_status_changed' => $orderStatusChanged,
                 'table_status_changed' => $tableStatusChanged,
+                'other_group_tables' => $otherGroupTables,
             ];
         });
 
@@ -194,6 +216,10 @@ final class OrderService
 
         if ($result['table_status_changed']) {
             event(new TableStatusChanged($table, $result['previous_table_status'], $updatedOrder));
+        }
+
+        foreach ($result['other_group_tables'] as $item) {
+            event(new TableStatusChanged($item['table'], $item['previous'], $updatedOrder));
         }
 
         $this->dispatchOrderEvents($updatedOrder, $createdItems);

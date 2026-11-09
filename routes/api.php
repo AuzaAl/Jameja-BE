@@ -22,6 +22,7 @@ use App\Http\Controllers\Api\PaymentWebhookController;
 use App\Http\Controllers\Api\QrOrderController;
 use App\Http\Controllers\Api\QrSessionController;
 use App\Http\Controllers\Api\SensitiveActionController;
+use App\Http\Controllers\Api\ShiftController;
 use App\Http\Controllers\Api\StaffUserController;
 use App\Http\Controllers\Api\StationController;
 use App\Http\Controllers\Api\TableGroupController;
@@ -115,6 +116,8 @@ Route::middleware(['auth:sanctum', 'session.unlocked', 'password.changed'])->gro
         // Table session lifecycle ([07.1]-[07.4])
         Route::post('/tables/{table}/open', [TableSessionController::class, 'open'])
             ->middleware('can:orders.create');
+        Route::post('/tables/{table}/move', [TableSessionController::class, 'move'])
+            ->middleware('can:orders.edit');
         Route::put('/tables/{table}/status', [TableSessionController::class, 'updateStatus'])
             ->middleware('can:orders.edit');
 
@@ -147,6 +150,21 @@ Route::middleware(['auth:sanctum', 'session.unlocked', 'password.changed'])->gro
             ->middleware(['can:payments.process', 'idempotency']);
         Route::post('/orders/{order}/payments/refund', [PaymentController::class, 'refund'])
             ->middleware(['can:payments.refund', 'idempotency']);
+
+        // Shift kasir & rekonsiliasi kas ([11.12], [11.13]).
+        Route::post('/shifts/open', [ShiftController::class, 'open'])
+            ->middleware('can:payments.process');
+        Route::post('/shifts/{shift}/close', [ShiftController::class, 'close'])
+            ->middleware('can:payments.process');
+        Route::get('/shifts/active', [ShiftController::class, 'active'])
+            ->middleware('can:payments.process');
+
+        Route::middleware('can:reports.view')->group(function () {
+            Route::get('/shifts', [ShiftController::class, 'index']);
+            Route::get('/shifts/{shift}', [ShiftController::class, 'show']);
+            Route::get('/shifts/{shift}/report', [ShiftController::class, 'report']);
+            Route::get('/reports/shifts/{shift}', [ShiftController::class, 'report']);
+        });
 
         // Split bill per item/per orang dan pembayaran sebagian ([11.6], [11.8]).
         Route::get('/orders/{order}/bill-splits', [BillSplitController::class, 'index'])

@@ -13,6 +13,7 @@ use App\Models\Order;
 use App\Models\TableGroup;
 use App\Models\User;
 use App\Support\OrderCode;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -71,7 +72,7 @@ final class TableSessionService
 
             $otherGroupTables = [];
             if ($locked->table_group_id !== null) {
-                /** @var \Illuminate\Database\Eloquent\Collection<int, DiningTable> $otherTables */
+                /** @var Collection<int, DiningTable> $otherTables */
                 $otherTables = DiningTable::query()
                     ->where('table_group_id', $locked->table_group_id)
                     ->where('id', '!=', $locked->id)
@@ -96,7 +97,7 @@ final class TableSessionService
 
         event(new TableStatusChanged($table, $result['previous'], $result['order']));
 
-        foreach ($result['other_group_tables'] ?? [] as $item) {
+        foreach ($result['other_group_tables'] as $item) {
             event(new TableStatusChanged($item['table'], $item['previous'], $result['order']));
         }
 
@@ -135,7 +136,7 @@ final class TableSessionService
                         'closed_at' => now(),
                     ]);
 
-                /** @var \Illuminate\Database\Eloquent\Collection<int, DiningTable> $otherTables */
+                /** @var Collection<int, DiningTable> $otherTables */
                 $otherTables = DiningTable::query()
                     ->where('table_group_id', $session->table_group_id)
                     ->where('id', '!=', $locked->id)
@@ -173,13 +174,100 @@ final class TableSessionService
             event(new TableStatusChanged($table, $result['previous'], $result['session']));
         }
 
-        foreach ($result['other_group_tables'] ?? [] as $item) {
+        foreach ($result['other_group_tables'] as $item) {
             if ($item['previous'] !== DiningTableStatus::Available) {
                 event(new TableStatusChanged($item['table'], $item['previous'], null));
             }
         }
 
         return $result['session']?->load(['openedBy', 'closedBy']);
+    }
+
+    /**
+     * Pindahkan sesi aktif dari satu meja ke meja lain yang tersedia ([11.9]).
+     */
+    public function move(DiningTable $table, DiningTable $targetTable): Order
+    {
+        if ((int) $table->getKey() === (int) $targetTable->getKey()) {
+            abort(Response::HTTP_CONFLICT, 'Meja asal dan meja tujuan tidak boleh sama.');
+        }
+
+        $result = DB::transaction(function () use ($table, $targetTable): array {
+            $ids = collect([$table->getKey(), $targetTable->getKey()])
+                ->sort()
+                ->values();
+
+            /** @var Collection<int, DiningTable> $tables */
+            $tables = DiningTable::query()
+                ->whereIn('id', $ids)
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get()
+                ->keyBy('id');
+
+            /** @var DiningTable $lockedSource */
+            $lockedSource = $tables->get($table->getKey());
+            /** @var DiningTable $lockedTarget */
+            $lockedTarget = $tables->get($targetTable->getKey());
+
+            if ((int) $lockedSource->outlet_id !== (int) $lockedTarget->outlet_id) {
+                abort(Response::HTTP_NOT_FOUND, 'Meja tujuan tidak ditemukan pada outlet aktif.');
+            }
+
+            if ($lockedSource->table_group_id !== null) {
+                abort(Response::HTTP_CONFLICT, 'Meja yang tergabung dalam grup tidak dapat dipindahkan. Bubarkan grup meja terlebih dahulu.');
+            }
+
+            /** @var Order|null $session */
+            $session = $lockedSource->activeOrder()->lockForUpdate()->first();
+
+            if ($session === null) {
+                abort(Response::HTTP_CONFLICT, 'Tidak ada sesi aktif pada meja yang akan dipindahkan.');
+            }
+
+            if ($session->table_group_id !== null) {
+                abort(Response::HTTP_CONFLICT, 'Sesi grup tidak dapat dipindahkan dengan endpoint ini.');
+            }
+
+            if (! $lockedTarget->is_active) {
+                abort(Response::HTTP_CONFLICT, 'Meja tujuan sedang tidak aktif.');
+            }
+
+            if ($lockedTarget->table_group_id !== null) {
+                abort(Response::HTTP_CONFLICT, 'Meja tujuan sedang tergabung dalam grup meja.');
+            }
+
+            if ($lockedTarget->status !== DiningTableStatus::Available || $lockedTarget->activeOrder()->exists()) {
+                abort(Response::HTTP_CONFLICT, sprintf(
+                    'Meja tujuan tidak dapat digunakan karena berstatus %s.',
+                    $lockedTarget->status->label(),
+                ));
+            }
+
+            $sourcePrevious = $lockedSource->status;
+            $targetPrevious = $lockedTarget->status;
+
+            $session->forceFill([
+                'dining_table_id' => $lockedTarget->getKey(),
+            ])->save();
+
+            $lockedSource->update(['status' => DiningTableStatus::Available]);
+            $lockedTarget->update(['status' => $sourcePrevious]);
+
+            return [
+                'session' => $session,
+                'source_previous' => $sourcePrevious,
+                'target_previous' => $targetPrevious,
+            ];
+        });
+
+        $table->refresh();
+        $targetTable->refresh();
+
+        event(new TableStatusChanged($table, $result['source_previous'], $result['session']));
+        event(new TableStatusChanged($targetTable, $result['target_previous'], $result['session']));
+
+        return $result['session']->load(['openedBy', 'closedBy']);
     }
 
     public function transition(DiningTable $table, DiningTableStatus $target): DiningTable
@@ -212,7 +300,7 @@ final class TableSessionService
 
             $otherGroupTables = [];
             if ($locked->table_group_id !== null) {
-                /** @var \Illuminate\Database\Eloquent\Collection<int, DiningTable> $otherTables */
+                /** @var Collection<int, DiningTable> $otherTables */
                 $otherTables = DiningTable::query()
                     ->where('table_group_id', $locked->table_group_id)
                     ->where('id', '!=', $locked->id)

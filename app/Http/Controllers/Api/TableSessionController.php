@@ -53,6 +53,45 @@ class TableSessionController
         ], sprintf('Sesi meja %s berhasil dibuka.', $table->code));
     }
 
+    public function move(
+        Request $request,
+        DiningTable $table,
+        OutletContext $outletContext,
+        TableSessionService $sessions,
+    ): JsonResponse {
+        $outletId = $outletContext->id($request);
+
+        if ($outletId === null) {
+            return ApiResponse::conflict('Pilih outlet terlebih dahulu untuk melanjutkan.');
+        }
+
+        if ((int) $table->outlet_id !== $outletId) {
+            return ApiResponse::notFound('Meja tidak ditemukan pada outlet aktif.');
+        }
+
+        $validated = $request->validate([
+            'target_table_id' => ['required', 'integer', 'min:1'],
+        ]);
+
+        /** @var DiningTable|null $targetTable */
+        $targetTable = DiningTable::query()->find($validated['target_table_id']);
+
+        if ($targetTable === null || (int) $targetTable->outlet_id !== $outletId) {
+            return ApiResponse::notFound('Meja tujuan tidak ditemukan pada outlet aktif.');
+        }
+
+        $session = $sessions->move($table, $targetTable);
+
+        $table->refresh()->load('area');
+        $targetTable->refresh()->load('area');
+
+        return ApiResponse::success([
+            'table' => new DiningTableResource($table),
+            'target_table' => new DiningTableResource($targetTable),
+            'session' => new OrderResource($session),
+        ], sprintf('Sesi meja %s berhasil dipindahkan ke meja %s.', $table->code, $targetTable->code));
+    }
+
     public function close(
         Request $request,
         DiningTable $table,
@@ -110,7 +149,13 @@ class TableSessionController
 
         /** @var Order|null $activeSession */
         $activeSession = $table->activeSession()?->load('openedBy');
-        $orders = $table->orders()->with('openedBy')->latest('id')->limit(20)->get();
+
+        $ordersQuery = $activeSession !== null && $activeSession->table_group_id !== null
+            ? Order::query()->where('table_group_id', $activeSession->table_group_id)
+            : $table->orders();
+
+        $ordersCount = (clone $ordersQuery)->count();
+        $orders = $ordersQuery->with('openedBy')->latest('id')->limit(20)->get();
 
         $unpaidTotal = (int) $orders
             ->filter(fn (Order $order): bool => ! $order->payment_status->isSettled() && ! $order->status->isTerminal())
@@ -124,7 +169,7 @@ class TableSessionController
             'orders' => OrderResource::collection($orders),
             'total_bill' => (int) ($activeSession->total_amount ?? 0),
             'unpaid_total' => $unpaidTotal,
-            'orders_count' => $table->orders()->count(),
+            'orders_count' => $ordersCount,
         ], 'Ringkasan sesi meja.');
     }
 

@@ -15,6 +15,7 @@ use App\Models\TableGroup;
 use App\Models\User;
 use App\Services\Audit\SensitiveActionLogger;
 use App\Services\Payments\PaymentService;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -83,7 +84,7 @@ final class OrderStatusService
 
             $otherGroupTables = [];
             if ($tableChanged && $lockedOrder->table_group_id !== null) {
-                /** @var \Illuminate\Database\Eloquent\Collection<int, DiningTable> $otherTables */
+                /** @var Collection<int, DiningTable> $otherTables */
                 $otherTables = DiningTable::query()
                     ->where('table_group_id', $lockedOrder->table_group_id)
                     ->where('id', '!=', $lockedTable->id)
@@ -141,7 +142,7 @@ final class OrderStatusService
     {
         $conflict = null;
 
-        /** @var array{order: Order, table: DiningTable, previous_order_status: OrderStatus, previous_table_status: DiningTableStatus, table_changed: bool}|null $result */
+        /** @var array{order: Order, table: DiningTable, previous_order_status: OrderStatus, previous_table_status: DiningTableStatus, table_changed: bool, other_group_tables: list<array{table: DiningTable, previous: DiningTableStatus}>}|null $result */
         $result = DB::transaction(function () use ($order, $cancelledBy, &$conflict): ?array {
             $lockedTable = $this->lockTableForOrder($order);
 
@@ -189,7 +190,7 @@ final class OrderStatusService
                         'closed_at' => now(),
                     ]);
 
-                /** @var \Illuminate\Database\Eloquent\Collection<int, DiningTable> $otherTables */
+                /** @var Collection<int, DiningTable> $otherTables */
                 $otherTables = DiningTable::query()
                     ->where('table_group_id', $lockedOrder->table_group_id)
                     ->where('id', '!=', $lockedTable->id)
@@ -256,7 +257,7 @@ final class OrderStatusService
             event(new TableStatusChanged($table, $result['previous_table_status'], $cancelledOrder));
         }
 
-        foreach ($result['other_group_tables'] ?? [] as $item) {
+        foreach ($result['other_group_tables'] as $item) {
             if ($item['previous'] !== DiningTableStatus::Available) {
                 event(new TableStatusChanged($item['table'], $item['previous'], null));
             }

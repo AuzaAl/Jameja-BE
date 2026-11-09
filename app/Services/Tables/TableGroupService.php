@@ -8,7 +8,9 @@ use App\Enums\TableGroupStatus;
 use App\Events\TableStatusChanged;
 use App\Models\DiningTable;
 use App\Models\Order;
+use App\Models\Outlet;
 use App\Models\TableGroup;
+use App\Models\User;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpFoundation\Response;
@@ -23,10 +25,11 @@ final class TableGroupService
      *
      * @param  array<int, int>  $tableIds
      */
-    public function createGroup(
-        int $outletId,
+    public function create(
+        Outlet $outlet,
         array $tableIds,
         ?string $name = null,
+        ?User $user = null,
     ): TableGroup {
         $uniqueIds = collect($tableIds)
             ->map(fn (mixed $id): int => (int) $id)
@@ -37,10 +40,11 @@ final class TableGroupService
             abort(Response::HTTP_UNPROCESSABLE_ENTITY, 'Penggabungan meja memerlukan setidaknya 2 meja.');
         }
 
-        $eventsToDispatch = [];
+        /** @var array<int, TableStatusChanged> $events */
+        $events = [];
 
         /** @var TableGroup $group */
-        $group = DB::transaction(function () use ($outletId, $uniqueIds, $name, &$eventsToDispatch): TableGroup {
+        $group = DB::transaction(function () use ($outlet, $uniqueIds, $name, &$events): TableGroup {
             /** @var Collection<int, DiningTable> $tables */
             $tables = DiningTable::query()
                 ->whereIn('id', $uniqueIds)
@@ -53,7 +57,7 @@ final class TableGroupService
             }
 
             foreach ($tables as $table) {
-                if ((int) $table->outlet_id !== $outletId) {
+                if ((int) $table->outlet_id !== (int) $outlet->getKey()) {
                     abort(Response::HTTP_NOT_FOUND, sprintf('Meja %s tidak ditemukan pada outlet aktif.', $table->code));
                 }
 
@@ -74,15 +78,29 @@ final class TableGroupService
                 ->get();
 
             if ($activeOrders->count() > 1) {
-                abort(Response::HTTP_CONFLICT, 'Hanya satu pesanan aktif yang dapat digabungkan. Selesaikan atau batalkan pesanan lainnya terlebih dahulu.');
+                abort(Response::HTTP_CONFLICT, 'Hanya boleh ada satu meja dengan sesi aktif saat penggabungan meja.');
             }
 
             /** @var Order|null $existingSession */
             $existingSession = $activeOrders->first();
 
+            foreach ($tables as $table) {
+                if ($existingSession !== null && (int) $table->getKey() === (int) $existingSession->dining_table_id) {
+                    continue;
+                }
+
+                if ($table->status !== DiningTableStatus::Available) {
+                    abort(Response::HTTP_CONFLICT, sprintf(
+                        'Meja %s tidak dapat digabung karena berstatus %s.',
+                        $table->code,
+                        $table->status->label(),
+                    ));
+                }
+            }
+
             /** @var TableGroup $createdGroup */
             $createdGroup = TableGroup::query()->create([
-                'outlet_id' => $outletId,
+                'outlet_id' => $outlet->getKey(),
                 'name' => $name,
                 'status' => TableGroupStatus::Active,
                 'opened_at' => now(),
@@ -100,43 +118,33 @@ final class TableGroupService
                 $targetStatus = $primaryTable->status;
 
                 foreach ($tables as $table) {
-                    if ($table->id !== $primaryTable->id && $table->status !== $targetStatus) {
-                        $prev = $table->status;
-                        $table->update(['status' => $targetStatus]);
-                        $eventsToDispatch[] = new TableStatusChanged($table->fresh(), $prev, $existingSession);
+                    if ((int) $table->getKey() === (int) $primaryTable->getKey() || $table->status === $targetStatus) {
+                        continue;
                     }
+
+                    $previous = $table->status;
+                    $table->update(['status' => $targetStatus]);
+                    $events[] = new TableStatusChanged($table->fresh(), $previous, $existingSession);
                 }
             }
 
             return $createdGroup;
         });
 
-        foreach ($eventsToDispatch as $event) {
-            event($event);
-        }
+        $this->dispatchEvents($events);
 
-        return $group->load(['tables', 'activeOrder']);
+        return $group->fresh(['tables.area', 'activeOrder.openedBy']);
     }
 
     /**
-     * Tambahkan meja baru ke grup aktif yang sudah ada ([11.10]).
-     *
-     * @param  array<int, int>  $tableIds
+     * Tambahkan satu meja tersedia ke grup aktif ([11.10]).
      */
-    public function addTables(TableGroup $group, array $tableIds): TableGroup
+    public function addTable(TableGroup $group, DiningTable $table): TableGroup
     {
-        $uniqueIds = collect($tableIds)
-            ->map(fn (mixed $id): int => (int) $id)
-            ->unique()
-            ->values();
+        /** @var array<int, TableStatusChanged> $events */
+        $events = [];
 
-        if ($uniqueIds->isEmpty()) {
-            abort(Response::HTTP_UNPROCESSABLE_ENTITY, 'Pilih setidaknya satu meja untuk ditambahkan.');
-        }
-
-        $eventsToDispatch = [];
-
-        DB::transaction(function () use ($group, $uniqueIds, &$eventsToDispatch): void {
+        DB::transaction(function () use ($group, $table, &$events): void {
             /** @var TableGroup $lockedGroup */
             $lockedGroup = TableGroup::query()
                 ->whereKey($group->getKey())
@@ -147,62 +155,50 @@ final class TableGroupService
                 abort(Response::HTTP_CONFLICT, 'Grup meja sudah tidak aktif.');
             }
 
-            /** @var Collection<int, DiningTable> $tables */
-            $tables = DiningTable::query()
-                ->whereIn('id', $uniqueIds)
-                ->orderBy('id')
+            /** @var DiningTable $lockedTable */
+            $lockedTable = DiningTable::query()
+                ->whereKey($table->getKey())
                 ->lockForUpdate()
-                ->get();
+                ->firstOrFail();
 
-            if ($tables->count() !== $uniqueIds->count()) {
-                abort(Response::HTTP_NOT_FOUND, 'Beberapa meja tidak ditemukan.');
+            if ((int) $lockedTable->outlet_id !== (int) $lockedGroup->outlet_id) {
+                abort(Response::HTTP_NOT_FOUND, sprintf('Meja %s tidak ditemukan pada outlet aktif.', $lockedTable->code));
             }
 
-            foreach ($tables as $table) {
-                if ((int) $table->outlet_id !== (int) $lockedGroup->outlet_id) {
-                    abort(Response::HTTP_NOT_FOUND, sprintf('Meja %s tidak ditemukan pada outlet aktif.', $table->code));
-                }
+            if (! $lockedTable->is_active) {
+                abort(Response::HTTP_CONFLICT, sprintf('Meja %s sedang tidak aktif.', $lockedTable->code));
+            }
 
-                if (! $table->is_active) {
-                    abort(Response::HTTP_CONFLICT, sprintf('Meja %s sedang tidak aktif.', $table->code));
-                }
+            if ($lockedTable->table_group_id !== null) {
+                abort(Response::HTTP_CONFLICT, sprintf('Meja %s sudah tergabung dalam grup.', $lockedTable->code));
+            }
 
-                if ($table->table_group_id !== null) {
-                    abort(Response::HTTP_CONFLICT, sprintf('Meja %s sudah tergabung dalam grup.', $table->code));
-                }
-
-                if ($table->activeOrder()->exists()) {
-                    abort(Response::HTTP_CONFLICT, sprintf('Meja %s masih memiliki sesi aktif terpisah.', $table->code));
-                }
+            if ($lockedTable->activeOrder()->exists()) {
+                abort(Response::HTTP_CONFLICT, sprintf('Meja %s masih memiliki sesi aktif terpisah.', $lockedTable->code));
             }
 
             /** @var Order|null $activeSession */
             $activeSession = $lockedGroup->activeOrder()->lockForUpdate()->first();
 
-            DiningTable::query()
-                ->whereIn('id', $uniqueIds)
-                ->update(['table_group_id' => $lockedGroup->getKey()]);
+            $parentStatus = $activeSession !== null
+                ? DiningTable::query()->findOrFail($activeSession->dining_table_id)->status
+                : $lockedTable->status;
 
-            if ($activeSession !== null) {
-                /** @var DiningTable $primaryTable */
-                $primaryTable = DiningTable::query()->findOrFail($activeSession->dining_table_id);
-                $targetStatus = $primaryTable->status;
+            $previous = $lockedTable->status;
 
-                foreach ($tables as $table) {
-                    if ($table->status !== $targetStatus) {
-                        $prev = $table->status;
-                        $table->update(['status' => $targetStatus]);
-                        $eventsToDispatch[] = new TableStatusChanged($table->fresh(), $prev, $activeSession);
-                    }
-                }
+            $lockedTable->update([
+                'table_group_id' => $lockedGroup->getKey(),
+                'status' => $parentStatus,
+            ]);
+
+            if ($previous !== $parentStatus) {
+                $events[] = new TableStatusChanged($lockedTable->fresh(), $previous, $activeSession);
             }
         });
 
-        foreach ($eventsToDispatch as $event) {
-            event($event);
-        }
+        $this->dispatchEvents($events);
 
-        return $group->fresh(['tables', 'activeOrder']);
+        return $group->fresh(['tables.area', 'activeOrder.openedBy']);
     }
 
     /**
@@ -210,9 +206,10 @@ final class TableGroupService
      */
     public function removeTable(TableGroup $group, DiningTable $table): TableGroup
     {
-        $eventsToDispatch = [];
+        /** @var array<int, TableStatusChanged> $events */
+        $events = [];
 
-        DB::transaction(function () use ($group, $table, &$eventsToDispatch): void {
+        DB::transaction(function () use ($group, $table, &$events): void {
             /** @var TableGroup $lockedGroup */
             $lockedGroup = TableGroup::query()
                 ->whereKey($group->getKey())
@@ -223,44 +220,42 @@ final class TableGroupService
                 abort(Response::HTTP_CONFLICT, 'Grup meja sudah tidak aktif.');
             }
 
-            if ((int) $table->table_group_id !== (int) $lockedGroup->id) {
+            /** @var DiningTable $lockedTable */
+            $lockedTable = DiningTable::query()
+                ->whereKey($table->getKey())
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if ((int) $lockedTable->table_group_id !== (int) $lockedGroup->getKey()) {
                 abort(Response::HTTP_CONFLICT, 'Meja tidak terdaftar dalam grup ini.');
             }
 
             /** @var Order|null $activeSession */
             $activeSession = $lockedGroup->activeOrder()->lockForUpdate()->first();
 
-            if ($activeSession !== null && (int) $activeSession->dining_table_id === (int) $table->id) {
+            if ($activeSession !== null && (int) $activeSession->dining_table_id === (int) $lockedTable->getKey()) {
                 abort(Response::HTTP_CONFLICT, 'Meja utama yang memiliki pesanan aktif tidak dapat dilepaskan dari grup. Pindahkan pesanan lebih dahulu.');
             }
 
-            $prevStatus = $table->status;
-            $table->update([
+            $previous = $lockedTable->status;
+            $lockedTable->update([
                 'table_group_id' => null,
                 'status' => DiningTableStatus::Available,
             ]);
 
-            if ($prevStatus !== DiningTableStatus::Available) {
-                $eventsToDispatch[] = new TableStatusChanged($table->fresh(), $prevStatus, null);
+            if ($previous !== DiningTableStatus::Available) {
+                $events[] = new TableStatusChanged($lockedTable->fresh(), $previous, null);
             }
 
-            $remainingCount = DiningTable::query()->where('table_group_id', $lockedGroup->id)->count();
+            /** @var Collection<int, DiningTable> $remainingTables */
+            $remainingTables = DiningTable::query()
+                ->where('table_group_id', $lockedGroup->getKey())
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
 
-            if ($remainingCount < 2 && $activeSession === null) {
-                // Dissolve single/empty remaining tables if no session exists
-                DiningTable::query()
-                    ->where('table_group_id', $lockedGroup->id)
-                    ->get()
-                    ->each(function (DiningTable $remTable) use (&$eventsToDispatch): void {
-                        $p = $remTable->status;
-                        $remTable->update([
-                            'table_group_id' => null,
-                            'status' => DiningTableStatus::Available,
-                        ]);
-                        if ($p !== DiningTableStatus::Available) {
-                            $eventsToDispatch[] = new TableStatusChanged($remTable->fresh(), $p, null);
-                        }
-                    });
+            if ($remainingTables->count() < 2) {
+                $this->closeRemainingMembers($remainingTables, $activeSession, $events);
 
                 $lockedGroup->update([
                     'status' => TableGroupStatus::Closed,
@@ -269,48 +264,37 @@ final class TableGroupService
             }
         });
 
-        foreach ($eventsToDispatch as $event) {
-            event($event);
-        }
+        $this->dispatchEvents($events);
 
-        return $group->fresh(['tables', 'activeOrder']);
+        return $group->fresh(['tables.area', 'activeOrder.openedBy']);
     }
 
     /**
-     * Bubarkan grup meja (hanya bila tidak ada pesanan aktif) ([11.10]).
+     * Bubarkan grup meja; sesi aktif (jika ada) tetap berjalan di meja utamanya ([11.10]).
      */
-    public function dissolveGroup(TableGroup $group): void
+    public function dissolve(TableGroup $group, ?User $user = null): void
     {
-        $eventsToDispatch = [];
+        /** @var array<int, TableStatusChanged> $events */
+        $events = [];
 
-        DB::transaction(function () use ($group, &$eventsToDispatch): void {
+        DB::transaction(function () use ($group, &$events): void {
             /** @var TableGroup $lockedGroup */
             $lockedGroup = TableGroup::query()
                 ->whereKey($group->getKey())
                 ->lockForUpdate()
                 ->firstOrFail();
 
-            if ($lockedGroup->activeOrder()->exists()) {
-                abort(Response::HTTP_CONFLICT, 'Grup meja memiliki pesanan aktif. Tutup atau batalkan pesanan terlebih dahulu.');
-            }
+            /** @var Order|null $activeSession */
+            $activeSession = $lockedGroup->activeOrder()->lockForUpdate()->first();
 
             /** @var Collection<int, DiningTable> $tables */
             $tables = DiningTable::query()
-                ->where('table_group_id', $lockedGroup->id)
+                ->where('table_group_id', $lockedGroup->getKey())
+                ->orderBy('id')
                 ->lockForUpdate()
                 ->get();
 
-            foreach ($tables as $table) {
-                $prev = $table->status;
-                $table->update([
-                    'table_group_id' => null,
-                    'status' => DiningTableStatus::Available,
-                ]);
-
-                if ($prev !== DiningTableStatus::Available) {
-                    $eventsToDispatch[] = new TableStatusChanged($table->fresh(), $prev, null);
-                }
-            }
+            $this->closeRemainingMembers($tables, $activeSession, $events);
 
             $lockedGroup->update([
                 'status' => TableGroupStatus::Closed,
@@ -318,7 +302,47 @@ final class TableGroupService
             ]);
         });
 
-        foreach ($eventsToDispatch as $event) {
+        $this->dispatchEvents($events);
+    }
+
+    /**
+     * Lepaskan semua meja anggota dari grup. Meja utama sesi aktif tetap
+     * mempertahankan statusnya agar pesanan tidak kehilangan konteks meja.
+     *
+     * @param  Collection<int, DiningTable>  $tables
+     * @param  array<int, TableStatusChanged>  $events
+     */
+    private function closeRemainingMembers(Collection $tables, ?Order $activeSession, array &$events): void
+    {
+        foreach ($tables as $table) {
+            if ($activeSession !== null && (int) $table->getKey() === (int) $activeSession->dining_table_id) {
+                $table->update(['table_group_id' => null]);
+
+                continue;
+            }
+
+            $previous = $table->status;
+            $table->update([
+                'table_group_id' => null,
+                'status' => DiningTableStatus::Available,
+            ]);
+
+            if ($previous !== DiningTableStatus::Available) {
+                $events[] = new TableStatusChanged($table->fresh(), $previous, null);
+            }
+        }
+
+        if ($activeSession !== null) {
+            $activeSession->forceFill(['table_group_id' => null])->save();
+        }
+    }
+
+    /**
+     * @param  array<int, TableStatusChanged>  $events
+     */
+    private function dispatchEvents(array $events): void
+    {
+        foreach ($events as $event) {
             event($event);
         }
     }

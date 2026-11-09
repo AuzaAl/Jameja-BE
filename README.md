@@ -226,6 +226,7 @@ di outlet aktif; endpoint QR publik memakai `throttle:qr`.
 | Method | Endpoint | Permission | Keterangan |
 |---|---|---|---|
 | POST | `/api/tables/{table}/open` | `orders.create` | Buka sesi baru dan ubah meja jadi terisi |
+| POST | `/api/tables/{table}/move` | `orders.edit` | Pindahkan sesi aktif ke meja lain yang tersedia |
 | POST | `/api/tables/{table}/close` | `tables.close` | Tutup sesi (wajib lunas) dan ubah meja jadi tersedia |
 | GET | `/api/tables/{table}/summary` | `tables.view` | Ringkasan status, sesi aktif, daftar pesanan, total tagihan |
 | PUT | `/api/tables/{table}/status` | `orders.edit` | Ubah status meja sesuai alur yang sah |
@@ -235,6 +236,13 @@ Alur status meja: `available -> occupied -> ordering -> processing -> ready -> p
 Endpoint status hanya menerima perpindahan tengah; `occupied` dibuat lewat endpoint
 buka meja dan `available` lewat endpoint tutup meja. Perpindahan yang melompat atau
 mundur ditolak (`409`). Transisi ke `payment` memerlukan permission `payments.process`.
+
+Pindah meja memindahkan order aktif beserta seluruh item/tagihannya ke meja tujuan
+(`target_table_id`) tanpa membuat order baru. Meja asal kembali `available`, meja tujuan
+mengikuti status meja asal, dan kedua perubahan disiarkan lewat `table.status.changed`.
+Meja tujuan wajib berada di outlet yang sama, aktif, `available`, tidak memiliki sesi
+aktif, dan tidak tergabung dalam grup meja. Sesi yang sudah menjadi bagian grup meja
+harus dibubarkan terlebih dahulu sebelum dipindahkan.
 
 Tutup meja menolak sesi yang belum berstatus pembayaran `paid` (`409`). Setelah
 lunas, order aktif ditandai `paid`, `closed_at`/`closed_by` diisi, lalu meja
@@ -383,6 +391,47 @@ QRIS, kasir juga menerima `cashier.payment.received` di channel
 
 Konfigurasi ada di `config/payment.php` dan `.env.example` (`MIDTRANS_*`). Detail
 alur status, signature, dan idempotensi ada di [docs/payments.md](docs/payments.md).
+
+## Shift kasir & rekonsiliasi kas
+
+Shift menjadi pembatas periode kasir dan rekonsiliasi uang fisik. Satu outlet hanya
+boleh memiliki satu shift terbuka pada satu waktu. Saat membuka shift, kasir mengisi
+modal awal (`opening_cash`); saat menutup shift, kasir mengisi uang fisik yang dihitung
+(`counted_cash`) dan opsional rincian pecahan (`cash_breakdown`).
+
+| Method | Endpoint | Permission | Keterangan |
+|---|---|---|---|
+| GET | `/api/shifts/active` | `payments.process` | Shift yang sedang terbuka di outlet aktif |
+| POST | `/api/shifts/open` | `payments.process` | Buka shift baru (`opening_cash`, `opening_notes`) |
+| POST | `/api/shifts/{shift}/close` | `payments.process` | Tutup shift dan rekonsiliasi kas |
+| GET | `/api/shifts` | `reports.view` | Riwayat shift (filter `status`, `from`, `to`, `per_page`) |
+| GET | `/api/shifts/{shift}` | `reports.view` | Detail shift |
+| GET | `/api/shifts/{shift}/report` | `reports.view` | Ringkasan laporan per shift |
+| GET | `/api/reports/shifts/{shift}` | `reports.view` | Alias laporan per shift |
+
+Payload tutup shift: `counted_cash` (wajib), `cash_breakdown` (opsional), dan
+`closing_notes` (opsional). Format `cash_breakdown` adalah objek nominal ke jumlah
+lembar/koin, misalnya `{"100000": 5, "50000": 1}`. Bila `cash_breakdown` dikirim,
+totalnya wajib sama dengan `counted_cash`; selisih menghasilkan `422`.
+
+Rumus rekonsiliasi:
+
+```text
+total_sales      = pembayaran dengan paid_at di dalam periode shift
+cash_sales       = pembayaran metode cash pada periode tersebut
+total_refunds    = refund dengan refunded_at di dalam periode shift
+cash_refunds     = refund metode cash pada periode tersebut
+non_cash_sales   = total_sales - cash_sales
+net_sales        = total_sales - total_refunds
+expected_cash    = opening_cash + cash_sales - cash_refunds
+cash_difference  = counted_cash - expected_cash
+```
+
+`total_orders` menghitung order unik yang memiliki pembayaran pada periode shift.
+Pembayaran pending/gagal tidak dihitung. Laporan shift terbuka dihitung real-time,
+sedangkan shift tertutup memakai snapshot saat closing. `cash_difference` positif
+berarti kas lebih (`over`), negatif berarti kas kurang (`short`), dan nol berarti
+seimbang (`balanced`).
 
 ## Cetak tiket
 

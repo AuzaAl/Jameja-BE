@@ -302,5 +302,7 @@ it('returns grouped active session when querying summary of an affiliated table'
         ->assertJsonPath('data.table.is_grouped', true)
         ->assertJsonPath('data.table.table_group_id', $group->id)
         ->assertJsonPath('data.active_session.id', $order->id)
-        ->assertJsonPath('data.total_bill', 150000);
+        ->assertJsonPath('data.total_bill', 150000)
+        ->assertJsonPath('data.unpaid_total', 150000)
+        ->assertJsonPath('data.orders_count', 1);
 });
