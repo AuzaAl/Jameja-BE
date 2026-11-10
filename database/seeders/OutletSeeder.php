@@ -51,6 +51,7 @@ class OutletSeeder extends Seeder
                     'tax_percent' => 0,
                     'service_charge_percent' => 0,
                     'rounding_increment' => 0,
+                    'pay_at_end' => true,
                 ],
             );
 

@@ -1,0 +1,76 @@
+<?php
+
+namespace App\Http\Controllers\Api;
+
+use App\Enums\ServiceRequestType;
+use App\Http\Resources\ServiceRequestResource;
+use App\Models\DiningTable;
+use App\Services\ServiceRequests\ServiceRequestService;
+use App\Support\ApiResponse;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+
+class QrServiceRequestController
+{
+    public function callWaiter(
+        string $token,
+        Request $request,
+        ServiceRequestService $service,
+    ): JsonResponse {
+        return $this->create($token, $request, $service, ServiceRequestType::CallWaiter);
+    }
+
+    public function requestBill(
+        string $token,
+        Request $request,
+        ServiceRequestService $service,
+    ): JsonResponse {
+        return $this->create($token, $request, $service, ServiceRequestType::RequestBill);
+    }
+
+    private function create(
+        string $token,
+        Request $request,
+        ServiceRequestService $service,
+        ServiceRequestType $type,
+    ): JsonResponse {
+        $table = $this->findTable($token);
+
+        if ($table === null) {
+            return ApiResponse::notFound('QR meja tidak ditemukan.');
+        }
+
+        $validated = $request->validate([
+            'notes' => ['sometimes', 'nullable', 'string', 'max:500'],
+        ]);
+
+        $result = $service->create(
+            $table,
+            $type,
+            isset($validated['notes']) ? (string) $validated['notes'] : null,
+        );
+
+        $data = [
+            'request' => new ServiceRequestResource($result['request']),
+            'duplicate' => $result['duplicate'],
+        ];
+
+        $message = $result['duplicate']
+            ? 'Permintaan sudah dikirim dan masih menunggu tindakan staff.'
+            : sprintf('Permintaan %s berhasil dikirim ke staff.', $type->label());
+
+        return $result['duplicate']
+            ? ApiResponse::success($data, $message)
+            : ApiResponse::created($data, $message);
+    }
+
+    private function findTable(string $token): ?DiningTable
+    {
+        /** @var DiningTable|null $table */
+        $table = DiningTable::query()
+            ->where('qr_token', $token)
+            ->first();
+
+        return $table;
+    }
+}

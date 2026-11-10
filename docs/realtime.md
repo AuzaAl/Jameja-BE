@@ -24,9 +24,9 @@ broadcast diproses lewat queue `realtime`, bukan langsung dari request API ([09.
 | `private-outlet.{outletId}.orders` | `outlet.{outletId}.orders` | admin, kasir, waiter | `order.submitted`, `order.status.changed`, `payment.status.changed` |
 | `private-outlet.{outletId}.kds.kitchen` | `outlet.{outletId}.kds.kitchen` | admin, kitchen | `order.ticket.created`, `order.status.changed` |
 | `private-outlet.{outletId}.kds.bar` | `outlet.{outletId}.kds.bar` | admin, bar | `order.ticket.created`, `order.status.changed` |
-| `private-outlet.{outletId}.tables` | `outlet.{outletId}.tables` | admin, kasir, waiter | `table.status.changed`, `payment.status.changed` |
-| `private-outlet.{outletId}.cashier` | `outlet.{outletId}.cashier` | admin, kasir | `cashier.payment.received` |
-| `private-outlet.{outletId}.waiter` | `outlet.{outletId}.waiter` | admin, waiter | `waiter.order.ready` |
+| `private-outlet.{outletId}.tables` | `outlet.{outletId}.tables` | admin, kasir, waiter | `table.status.changed`, `payment.status.changed`, `service.requested`, `service.request.updated` |
+| `private-outlet.{outletId}.cashier` | `outlet.{outletId}.cashier` | admin, kasir | `cashier.payment.received`, `service.requested`, `service.request.updated` |
+| `private-outlet.{outletId}.waiter` | `outlet.{outletId}.waiter` | admin, waiter | `waiter.order.ready`, `service.requested`, `service.request.updated` |
 
 Catatan meja: perubahan satu meja disiarkan ke channel tabel outlet
 (`outlet.{outletId}.tables`). Frontend memakai `table.id` di payload untuk
@@ -257,9 +257,74 @@ Channel: `outlet.{outletId}.waiter`
 }
 ```
 
+### `service.requested`
+
+Dikirim saat request layanan meja baru dibuat dari QR ([11.15], [11.16]).
+
+Channel:
+
+- `outlet.{outletId}.tables`
+- `outlet.{outletId}.waiter` untuk `call_waiter`
+- `outlet.{outletId}.cashier` untuk `request_bill`
+
+```json
+{
+  "request": {
+    "id": 12,
+    "outlet_id": 1,
+    "type": "call_waiter",
+    "type_label": "Panggil Pelayan",
+    "status": "pending",
+    "status_label": "Menunggu",
+    "notes": "Minta air putih",
+    "request_count": 1,
+    "table": { "id": 7, "code": "T007", "name": "Meja 7", "status": "occupied", "status_label": "Terisi" },
+    "session": null,
+    "handled_by": null,
+    "handled_at": null,
+    "resolution_notes": null,
+    "requested_at": "2026-11-09T10:00:00+07:00"
+  },
+  "table": { "id": 7, "code": "T007", "name": "Meja 7" },
+  "session_id": null,
+  "message": "Meja Meja 7 memanggil pelayan.",
+  "occurred_at": "2026-11-09T10:00:00+07:00"
+}
+```
+
+Request duplikat yang masih `pending` hanya menaikkan `request_count` dan tidak
+mengirim event baru.
+
+### `service.request.updated`
+
+Dikirim saat request ditandai `completed` atau `cancelled` oleh staff.
+
+Channel: channel tabel ditambah channel waiter/cashier sesuai `type`.
+
+```json
+{
+  "request": {
+    "id": 12,
+    "outlet_id": 1,
+    "type": "call_waiter",
+    "type_label": "Panggil Pelayan",
+    "status": "completed",
+    "status_label": "Selesai",
+    "request_count": 1,
+    "handled_by": { "id": 3, "name": "Kasir" },
+    "handled_at": "2026-11-09T10:02:00+07:00",
+    "resolution_notes": "Pelanggan sudah dilayani"
+  },
+  "previous_status": "pending",
+  "previous_status_label": "Menunggu",
+  "occurred_at": "2026-11-09T10:02:00+07:00"
+}
+```
+
 ### `table.status.changed`
 
-Dikirim saat status meja berubah karena sesi, order, pembayaran, atau pembatalan.
+Dikirim saat status meja berubah karena sesi, order, pembayaran (termasuk `paid`),
+atau pembatalan.
 
 Channel: `outlet.{outletId}.tables`
 
@@ -287,4 +352,6 @@ Channel: `outlet.{outletId}.tables`
   status terminal alternatif.
 - Meja mengikuti status operasional order dan dapat kembali ke `available` saat
   sesi ditutup atau order dibatalkan.
+- Meja menjadi `paid` setelah pembayaran lunas dan tetap `paid` sampai sesi ditutup
+  atau ditutup paksa. Refund pada sesi aktif mengembalikan meja ke `payment`.
 - Event status hanya dikirim saat status benar-benar berubah.

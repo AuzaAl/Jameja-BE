@@ -228,14 +228,18 @@ di outlet aktif; endpoint QR publik memakai `throttle:qr`.
 | POST | `/api/tables/{table}/open` | `orders.create` | Buka sesi baru dan ubah meja jadi terisi |
 | POST | `/api/tables/{table}/move` | `orders.edit` | Pindahkan sesi aktif ke meja lain yang tersedia |
 | POST | `/api/tables/{table}/close` | `tables.close` | Tutup sesi (wajib lunas) dan ubah meja jadi tersedia |
+| POST | `/api/tables/{table}/force-close` | `tables.close` | Tutup paksa sesi nyangkut dengan alasan wajib + audit |
 | GET | `/api/tables/{table}/summary` | `tables.view` | Ringkasan status, sesi aktif, daftar pesanan, total tagihan |
 | PUT | `/api/tables/{table}/status` | `orders.edit` | Ubah status meja sesuai alur yang sah |
 | POST | `/api/qr/{token}/session` | publik | Resolve QR; buat sesi otomatis jika opsi aktif |
 
-Alur status meja: `available -> occupied -> ordering -> processing -> ready -> payment`.
-Endpoint status hanya menerima perpindahan tengah; `occupied` dibuat lewat endpoint
-buka meja dan `available` lewat endpoint tutup meja. Perpindahan yang melompat atau
-mundur ditolak (`409`). Transisi ke `payment` memerlukan permission `payments.process`.
+Alur status meja: `available -> occupied -> ordering -> processing -> ready -> payment -> paid -> available`.
+Status `paid` berarti pembayaran sudah lunas tetapi sesi belum ditutup. Status ini hanya
+dibuat oleh service pembayaran setelah settlement/refund; endpoint ubah status manual
+menolak target `paid`. Endpoint status hanya menerima perpindahan tengah; `occupied`
+dibuat lewat endpoint buka meja, `paid` lewat pembayaran, dan `available` lewat endpoint
+tutup meja. Perpindahan yang melompat atau mundur ditolak (`409`). Transisi ke `payment`
+memerlukan permission `payments.process`.
 
 Pindah meja memindahkan order aktif beserta seluruh item/tagihannya ke meja tujuan
 (`target_table_id`) tanpa membuat order baru. Meja asal kembali `available`, meja tujuan
@@ -249,6 +253,13 @@ lunas, order aktif ditandai `paid`, `closed_at`/`closed_by` diisi, lalu meja
 kembali `available` ([10.12]). Order yang direfund tidak dapat ditutup sebagai
 lunas; batalkan order tersebut agar meja kembali tersedia.
 
+Tutup paksa ([11.20]) menerima `reason` wajib (3-500 karakter). Jika sesi sudah lunas,
+sesi ditutup normal. Jika belum lunas, order menjadi `cancelled`, payment `pending`
+ditandai `failed` dengan `failure_reason=force_closed`, record pembayaran lain tetap
+disimpan, permintaan layanan yang masih pending dibatalkan, dan meja/grup dikembalikan
+ke `available`. Aksi ini memerlukan `tables.close` dan dicatat di Activitylog dengan
+`action_type=force_close_table`.
+
 Set `TABLE_AUTO_OPEN_SESSION_ON_QR=true` agar `POST /api/qr/{token}/session` membuat
 sesi otomatis saat QR pertama dipakai (tanpa staff). Jika opsi nonaktif, endpoint
 mengembalikan `409` dengan code `auto_session_disabled`. Pemanggilan berulang saat
@@ -257,6 +268,26 @@ sesi sudah aktif bersifat idempotent dan tidak membuat order baru.
 Setiap perubahan status meja disiarkan ke channel privat
 `outlet.{id}.tables` sebagai event `table.status.changed` berisi status baru,
 status sebelumnya, dan `session_id` (Reverb).
+
+## Permintaan layanan meja
+
+Pelanggan dapat memanggil pelayan atau meminta bill dari halaman QR tanpa login
+([11.15], [11.16]). Endpoint publik memakai `throttle:qr`; request bill wajib memiliki
+sesi aktif, sedangkan panggilan pelayan boleh dilakukan saat meja belum memiliki sesi.
+
+| Method | Endpoint | Permission | Keterangan |
+|---|---|---|---|
+| POST | `/api/qr/{token}/call-waiter` | publik | Panggil pelayan; body opsional `notes` |
+| POST | `/api/qr/{token}/request-bill` | publik | Minta bill; wajib ada sesi aktif |
+| GET | `/api/service-requests` | `tables.view` | Kotak masuk semua request (filter `type`, `status`, `dining_table_id`, `per_page`) |
+| PATCH | `/api/service-requests/{serviceRequest}` | `tables.view` | Tandai `completed`/`cancelled` + `resolution_notes` |
+| GET | `/api/cashier/inbox` | `payments.process` | Request bill `pending` untuk kasir |
+
+Status request: `pending`, `completed`, `cancelled`. Satu meja hanya boleh memiliki
+satu request `pending` per tipe; pengiriman ulang menaikkan `request_count` dan tidak
+membuat event baru. Request baru disiarkan sebagai `service.requested`, perubahan
+status sebagai `service.request.updated`. Request bill tidak mengubah status meja
+secara otomatis.
 
 ## Gabung meja (Table Groups)
 
@@ -314,14 +345,16 @@ Menambah item ke order `served` akan mengembalikan order ke `new` agar masuk KDS
 
 Menu dengan `is_available=false` ditolak (`422`) saat create/tambah item. Status meja
 ikut disinkronkan: `ordering` saat order dibuat, `processing` saat preparing, `ready`
-saat ready, `payment` saat served, dan `available` saat dibatalkan. Pembatalan menyimpan
-pelaku, alasan, dan waktu di Activitylog (`sensitive_action`, `action_type=cancel_order`).
+saat ready, `payment` saat served, `paid` saat lunas, dan `available` saat dibatalkan
+atau ditutup. Pembatalan menyimpan pelaku, alasan, dan waktu di Activitylog
+(`sensitive_action`, `action_type=cancel_order`).
 
 Event realtime: `order.submitted` ke `outlet.{id}.orders`, `order.ticket.created` ke
 `outlet.{id}.kds.kitchen` / `outlet.{id}.kds.bar`, `order.status.changed` ke POS
 serta KDS station terkait, `payment.status.changed` ke POS serta layar meja,
-`cashier.payment.received` ke channel kasir saat QRIS lunas, dan
-`waiter.order.ready` ke channel waiter saat pesanan siap diantar. Semuanya dikirim
+`cashier.payment.received` ke channel kasir saat QRIS lunas,
+`service.requested`/`service.request.updated` ke channel meja serta waiter/kasir,
+dan `waiter.order.ready` ke channel waiter saat pesanan siap diantar. Semuanya dikirim
 lewat queue `realtime` melalui Horizon.
 
 ## Pajak, service charge & pembulatan
@@ -334,10 +367,13 @@ sehingga perubahan pengaturan tidak mengubah total sesi yang sedang berjalan
 | Method | Endpoint | Permission | Keterangan |
 |---|---|---|---|
 | GET | `/api/settings/operational` | `outlets.manage` | Baca tarif outlet aktif |
-| PUT | `/api/settings/operational` | `outlets.manage` | Ubah pajak, service charge, pembulatan |
+| PUT | `/api/settings/operational` | `outlets.manage` | Ubah pajak, service charge, pembulatan, mode bayar |
 
 Payload: `tax_percent`, `service_charge_percent` (0–100), dan `rounding_increment`
-(0–10000 rupiah; `0` berarti tanpa pembulatan). Rumus perhitungan:
+(0–10000 rupiah; `0` berarti tanpa pembulatan). Field `pay_at_end` (boolean, default `true`) menentukan
+mode pembayaran: `true` berarti bayar di akhir setelah makan, `false` berarti bayar di
+awal. Field ini opsional saat update agar klien lama tetap kompatibel; bila dihilangkan,
+nilai sebelumnya dipertahankan. Rumus perhitungan:
 
 ```text
 dasar      = max(0, subtotal - diskon)
@@ -387,7 +423,9 @@ Pembayaran manual, sebagian, atau majemuk harus direfund manual.
 Perubahan status pembayaran dikirim realtime sebagai `payment.status.changed` ke
 channel `outlet.{id}.orders` dan `outlet.{id}.tables`. Saat pelanggan menyelesaikan
 QRIS, kasir juga menerima `cashier.payment.received` di channel
-`outlet.{id}.cashier` ([10.14]).
+`outlet.{id}.cashier` ([10.14]). Settlement yang membuat order lunas juga mengubah
+meja (dan seluruh meja dalam grup aktif) menjadi `paid` tanpa menutup sesi; refund
+penuh mengembalikan meja aktif dari `paid` ke `payment` ([11.19]).
 
 Konfigurasi ada di `config/payment.php` dan `.env.example` (`MIDTRANS_*`). Detail
 alur status, signature, dan idempotensi ada di [docs/payments.md](docs/payments.md).
@@ -432,6 +470,30 @@ Pembayaran pending/gagal tidak dihitung. Laporan shift terbuka dihitung real-tim
 sedangkan shift tertutup memakai snapshot saat closing. `cash_difference` positif
 berarti kas lebih (`over`), negatif berarti kas kurang (`short`), dan nol berarti
 seimbang (`balanced`).
+
+## Laporan penjualan & ekspor
+
+Laporan menggunakan pembayaran dengan `paid_at` pada periode sebagai pendapatan dan
+refund dengan `refunded_at` sebagai pengurang. Pembayaran pending/gagal tidak dihitung.
+Order dihitung unik berdasarkan pembayaran pada periode, dan menu/kategori dihitung
+dari item order yang sudah memiliki pembayaran (order batal dikecualikan).
+
+| Method | Endpoint | Permission | Keterangan |
+|---|---|---|---|
+| GET | `/api/reports/sales` | `reports.view` | Penjualan harian/bulanan (`period=daily\|monthly`, `from`, `to`) |
+| GET | `/api/reports/menus` | `reports.view` | Menu terlaris (`from`, `to`, `limit` 1-100, default 10) |
+| GET | `/api/reports/categories` | `reports.view` | Penjualan per kategori (`from`, `to`) |
+| GET | `/api/reports/payment-methods` | `reports.view` | Total bruto, refund, dan neto per metode |
+
+Periode default adalah awal bulan berjalan sampai hari ini. Rentang maksimal 366 hari.
+Laporan penjualan mengembalikan `summary` dan `series` (satu baris per hari/bulan),
+termasuk penjualan bruto, refund, neto, jumlah order, rata-rata order, tunai, dan
+non-tunai. Ringkasan juga menyertakan total pajak, service charge, dan diskon dari
+order yang terbayar pada periode tersebut.
+
+Semua endpoint menerima `format=csv` atau `format=xlsx` untuk mengunduh laporan.
+Export CSV memakai UTF-8 dengan BOM agar terbuka benar di Excel; XLSX dibuat tanpa
+dependency tambahan dan berisi satu sheet data.
 
 ## Cetak tiket
 

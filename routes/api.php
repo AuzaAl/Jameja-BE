@@ -20,8 +20,11 @@ use App\Http\Controllers\Api\OutletController;
 use App\Http\Controllers\Api\PaymentController;
 use App\Http\Controllers\Api\PaymentWebhookController;
 use App\Http\Controllers\Api\QrOrderController;
+use App\Http\Controllers\Api\QrServiceRequestController;
 use App\Http\Controllers\Api\QrSessionController;
+use App\Http\Controllers\Api\ReportController;
 use App\Http\Controllers\Api\SensitiveActionController;
+use App\Http\Controllers\Api\ServiceRequestController;
 use App\Http\Controllers\Api\ShiftController;
 use App\Http\Controllers\Api\StaffUserController;
 use App\Http\Controllers\Api\StationController;
@@ -50,6 +53,12 @@ Route::post('/qr/{token}/orders', [QrOrderController::class, 'store'])
     ->middleware(['throttle:qr', 'idempotency:required']);
 Route::post('/qr/{token}/orders/items', [QrOrderController::class, 'addItems'])
     ->middleware(['throttle:qr', 'idempotency:required']);
+
+// Public QR service requests: call waiter and request bill ([11.15], [11.16]).
+Route::post('/qr/{token}/call-waiter', [QrServiceRequestController::class, 'callWaiter'])
+    ->middleware('throttle:qr');
+Route::post('/qr/{token}/request-bill', [QrServiceRequestController::class, 'requestBill'])
+    ->middleware('throttle:qr');
 
 Route::prefix('auth')->group(function () {
     Route::post('login', LoginController::class)->middleware('throttle:login');
@@ -113,6 +122,14 @@ Route::middleware(['auth:sanctum', 'session.unlocked', 'password.changed'])->gro
             Route::get('/tables/{table}/summary', [TableSessionController::class, 'summary']);
         });
 
+        // Kotak masuk layanan meja: panggilan pelayan dan permintaan bill ([11.15], [11.16]).
+        Route::get('/service-requests', [ServiceRequestController::class, 'index'])
+            ->middleware('can:tables.view');
+        Route::patch('/service-requests/{serviceRequest}', [ServiceRequestController::class, 'update'])
+            ->middleware('can:tables.view');
+        Route::get('/cashier/inbox', [ServiceRequestController::class, 'cashierInbox'])
+            ->middleware('can:payments.process');
+
         // Table session lifecycle ([07.1]-[07.4])
         Route::post('/tables/{table}/open', [TableSessionController::class, 'open'])
             ->middleware('can:orders.create');
@@ -164,6 +181,12 @@ Route::middleware(['auth:sanctum', 'session.unlocked', 'password.changed'])->gro
             Route::get('/shifts/{shift}', [ShiftController::class, 'show']);
             Route::get('/shifts/{shift}/report', [ShiftController::class, 'report']);
             Route::get('/reports/shifts/{shift}', [ShiftController::class, 'report']);
+
+            // Laporan penjualan, menu, kategori, dan metode pembayaran ([12.11]-[12.13]).
+            Route::get('/reports/sales', [ReportController::class, 'sales']);
+            Route::get('/reports/menus', [ReportController::class, 'menus']);
+            Route::get('/reports/categories', [ReportController::class, 'categories']);
+            Route::get('/reports/payment-methods', [ReportController::class, 'paymentMethods']);
         });
 
         // Split bill per item/per orang dan pembayaran sebagian ([11.6], [11.8]).
@@ -199,8 +222,9 @@ Route::middleware(['auth:sanctum', 'session.unlocked', 'password.changed'])->gro
                 ->name('tables.qr.download');
         });
 
-        // Table actions ([05.17], [07.2])
+        // Table actions ([05.17], [07.2], [11.20])
         Route::post('/tables/{table}/close', [TableSessionController::class, 'close']);
+        Route::post('/tables/{table}/force-close', [TableSessionController::class, 'forceClose']);
 
         // Sensitive actions & audit ([05.16], [05.17])
         Route::post('/actions/void', [SensitiveActionController::class, 'void']);

@@ -16,10 +16,11 @@ use Spatie\Activitylog\Support\LogOptions;
  * @property string $tax_percent
  * @property string $service_charge_percent
  * @property int $rounding_increment
+ * @property bool $pay_at_end
  *
  * @use HasFactory<OperationalSettingFactory>
  */
-#[Fillable(['outlet_id', 'tax_percent', 'service_charge_percent', 'rounding_increment'])]
+#[Fillable(['outlet_id', 'tax_percent', 'service_charge_percent', 'rounding_increment', 'pay_at_end'])]
 class OperationalSetting extends Model
 {
     /** @use HasFactory<OperationalSettingFactory> */
@@ -29,7 +30,7 @@ class OperationalSetting extends Model
     {
         return LogOptions::defaults()
             ->useLogName('operational_setting')
-            ->logOnly(['tax_percent', 'service_charge_percent', 'rounding_increment'])
+            ->logOnly(['tax_percent', 'service_charge_percent', 'rounding_increment', 'pay_at_end'])
             ->logOnlyDirty()
             ->dontLogEmptyChanges();
     }
@@ -45,6 +46,7 @@ class OperationalSetting extends Model
                 'tax_percent' => 0,
                 'service_charge_percent' => 0,
                 'rounding_increment' => 0,
+                'pay_at_end' => true,
             ],
         );
     }
@@ -81,6 +83,7 @@ class OperationalSetting extends Model
             'tax_percent' => 'decimal:2',
             'service_charge_percent' => 'decimal:2',
             'rounding_increment' => 'integer',
+            'pay_at_end' => 'boolean',
         ];
     }
 }

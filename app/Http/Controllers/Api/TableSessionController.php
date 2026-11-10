@@ -8,7 +8,9 @@ use App\Http\Resources\DiningTableResource;
 use App\Http\Resources\OrderResource;
 use App\Models\DiningTable;
 use App\Models\Order;
+use App\Models\User;
 use App\Services\Audit\SensitiveActionLogger;
+use App\Services\ServiceRequests\ServiceRequestService;
 use App\Services\Tables\TableSessionService;
 use App\Support\ApiResponse;
 use App\Support\OutletContext;
@@ -128,6 +130,71 @@ class TableSessionController
             'session' => $session !== null ? new OrderResource($session) : null,
             'audit_log_id' => $activity->getKey(),
         ], sprintf('Sesi meja %s berhasil ditutup.', $table->code));
+    }
+
+    /**
+     * Tutup paksa sesi meja yang nyangkut dengan alasan wajib dan audit ([11.20]).
+     */
+    public function forceClose(
+        Request $request,
+        DiningTable $table,
+        OutletContext $outletContext,
+        TableSessionService $sessions,
+        ServiceRequestService $serviceRequests,
+        SensitiveActionLogger $logger,
+    ): JsonResponse {
+        $outletId = $outletContext->id($request);
+
+        if ($outletId === null) {
+            return ApiResponse::conflict('Pilih outlet terlebih dahulu untuk melanjutkan.');
+        }
+
+        if ((int) $table->outlet_id !== $outletId) {
+            return ApiResponse::notFound('Meja tidak ditemukan pada outlet aktif.');
+        }
+
+        /** @var User|null $user */
+        $user = $request->user();
+
+        if ($user === null) {
+            return ApiResponse::unauthorized();
+        }
+
+        if (! $user->can(Permission::TablesClose->value)) {
+            return ApiResponse::forbidden('Anda tidak memiliki hak akses untuk menutup paksa meja.');
+        }
+
+        $validated = $request->validate([
+            'reason' => ['required', 'string', 'min:3', 'max:500'],
+        ]);
+
+        $reason = trim((string) $validated['reason']);
+        $result = $sessions->forceClose($table, $user, $reason);
+        $cancelledRequests = $serviceRequests->cancelPendingForTable($table, $user, $reason);
+
+        $table->refresh()->load('area');
+
+        $session = $result['session']?->load(['openedBy', 'closedBy']);
+
+        $activity = $logger->recordForceTableClose($user, $table, $reason, [
+            'outcome' => $result['outcome'],
+            'session_id' => $session?->getKey(),
+            'session_code' => $session?->code,
+            'previous_table_status' => $result['previous']->value,
+            'previous_session_status' => $result['previous_session_status']?->value,
+            'pending_payments_failed' => $result['pending_payments_failed'],
+            'cancelled_service_requests' => $cancelledRequests,
+            'group_tables_reset' => count($result['other_group_tables']),
+        ]);
+
+        return ApiResponse::success([
+            'table' => new DiningTableResource($table),
+            'session' => $session !== null ? new OrderResource($session) : null,
+            'outcome' => $result['outcome'],
+            'pending_payments_failed' => $result['pending_payments_failed'],
+            'cancelled_service_requests' => $cancelledRequests,
+            'audit_log_id' => $activity->getKey(),
+        ], sprintf('Sesi meja %s berhasil ditutup paksa.', $table->code));
     }
 
     public function summary(

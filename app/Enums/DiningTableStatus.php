@@ -10,6 +10,7 @@ enum DiningTableStatus: string
     case Processing = 'processing';
     case Ready = 'ready';
     case Payment = 'payment';
+    case Paid = 'paid';
     case Reserved = 'reserved';
     case Inactive = 'inactive';
 
@@ -22,6 +23,7 @@ enum DiningTableStatus: string
             self::Processing => 'Diproses',
             self::Ready => 'Siap',
             self::Payment => 'Pembayaran',
+            self::Paid => 'Sudah Dibayar, Belum Ditutup',
             self::Reserved => 'Dipesan',
             self::Inactive => 'Nonaktif',
         };
@@ -36,11 +38,12 @@ enum DiningTableStatus: string
     {
         return match ($this) {
             self::Available => [self::Occupied],
-            self::Occupied => [self::Ordering],
-            self::Ordering => [self::Processing],
-            self::Processing => [self::Ready],
-            self::Ready => [self::Payment],
-            self::Payment => [self::Available],
+            self::Occupied => [self::Ordering, self::Paid],
+            self::Ordering => [self::Processing, self::Paid],
+            self::Processing => [self::Ready, self::Paid],
+            self::Ready => [self::Payment, self::Paid],
+            self::Payment => [self::Paid, self::Available],
+            self::Paid => [self::Available],
             self::Reserved => [self::Occupied],
             self::Inactive => [],
         };

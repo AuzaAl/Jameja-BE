@@ -181,6 +181,7 @@ it('records manual partial payments and tracks the remaining amount ([11.8])', f
 
     expect($this->order->fresh()?->payment_status)->toBe(PaymentStatus::Paid)
         ->and($this->order->fresh()?->paid_amount)->toBe(110_000)
+        ->and($this->table->fresh()?->status)->toBe(DiningTableStatus::Paid)
         ->and(Payment::query()->where('provider', 'manual')->count())->toBe(2);
 });
 
@@ -255,6 +256,7 @@ it('pays split bills with manual cash and QRIS until the order is fully paid ([1
 
     expect($this->order->fresh()?->payment_status)->toBe(PaymentStatus::Paid)
         ->and($this->order->fresh()?->paid_amount)->toBe(110_000)
+        ->and($this->table->fresh()?->status)->toBe(DiningTableStatus::Paid)
         ->and($this->order->billSplits()->whereKey($secondSplitId)->value('paid_amount'))->toBe(55_000);
 });
 

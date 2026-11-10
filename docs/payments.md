@@ -89,6 +89,12 @@ Saat QRIS berubah menjadi `paid`, kasir menerima event tambahan
 dikirim sekali untuk transisi nyata ke `paid`; callback duplikat tidak mengirim
 notifikasi ulang.
 
+Setelah payment lunas, meja (dan semua meja dalam grup aktif) berubah menjadi
+status `paid` tanpa menutup sesi ([11.19]). Kasir masih perlu memanggil endpoint
+tutup meja agar status menjadi `available`. Refund penuh pada sesi aktif
+mengembalikan meja dari `paid` ke `payment`; refund setelah sesi ditutup tidak
+mengubah meja yang sudah `available`.
+
 ## Split bill ([11.6])
 
 Tagihan dapat dibagi per item atau per orang sebelum ada pembayaran. Semua nominal
@@ -184,6 +190,8 @@ PAID -> REFUNDED
 ```
 
 - Status `PAID` hanya dihasilkan dari callback gateway yang signature-nya valid.
+- Saat order menjadi `paid`, status meja berubah menjadi `paid` (bukan langsung
+  `available`). Sesi tetap aktif sampai kasir menutup meja.
 - Status `FAILED` tidak menutup sesi meja. Meja tetap aktif dan kasir dapat membuat
   percobaan QRIS baru atau menambah item.
 - Pembatalan order menolak (`502`) bila QRIS pending tidak berhasil dibatalkan di

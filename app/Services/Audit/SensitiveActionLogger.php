@@ -89,6 +89,34 @@ final class SensitiveActionLogger
     }
 
     /**
+     * Catat penutupan paksa meja yang nyangkut beserta alasan dan pelaku ([11.20]).
+     *
+     * @param  array<string, mixed>  $properties
+     */
+    public function recordForceTableClose(
+        User $user,
+        DiningTable $table,
+        string $reason,
+        array $properties = [],
+    ): Activity {
+        return $this->record(
+            user: $user,
+            action: 'force_close_table',
+            subject: $table,
+            description: sprintf('User "%s" menutup paksa sesi meja "%s" (%s). Alasan: %s', $user->name, $table->name ?: $table->code, $table->code, $reason),
+            properties: array_merge($properties, [
+                'table_id' => $table->getKey(),
+                'table_code' => $table->code,
+                'outlet_id' => $table->outlet_id,
+                'reason' => $reason,
+                'forced_by' => $user->getKey(),
+                'forced_at' => now()->toIso8601String(),
+                'action_type' => 'force_close_table',
+            ]),
+        );
+    }
+
+    /**
      * Catat pembatalan satu order beserta pelaku, alasan, dan waktu ([08.9]).
      *
      * @param  array<string, mixed>  $properties

@@ -16,6 +16,7 @@ use App\Services\Audit\SensitiveActionLogger;
 use App\Services\Payments\Data\PaymentNotification;
 use App\Services\Payments\Data\PaymentWebhookResult;
 use App\Services\Payments\Data\QrisChargeResult;
+use App\Services\Tables\TableSessionService;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpFoundation\Response;
 use Throwable;
@@ -31,6 +32,7 @@ final class PaymentService
     public function __construct(
         private readonly PaymentGateway $gateway,
         private readonly SensitiveActionLogger $activityLogger,
+        private readonly TableSessionService $tableSessions,
     ) {}
 
     public function createQris(Order $order, ?int $billSplitId = null): Payment
@@ -145,7 +147,8 @@ final class PaymentService
         ?string $reference = null,
         ?string $notes = null,
     ): Payment {
-        return DB::transaction(function () use (
+        /** @var Payment $payment */
+        $payment = DB::transaction(function () use (
             $order,
             $recordedBy,
             $amount,
@@ -214,6 +217,10 @@ final class PaymentService
 
             return $payment->refresh();
         });
+
+        $this->tableSessions->syncPaymentStatus($order);
+
+        return $payment;
     }
 
     /**
@@ -320,6 +327,8 @@ final class PaymentService
 
             return $lockedPayment->refresh();
         });
+
+        $this->tableSessions->syncPaymentStatus($order);
 
         $activity = $this->activityLogger->recordRefund($refundedBy, $order, $payment, $reason);
 
@@ -460,7 +469,8 @@ final class PaymentService
 
     private function syncNotification(Payment $payment, PaymentNotification $notification): Payment
     {
-        return DB::transaction(function () use ($payment, $notification): Payment {
+        /** @var Payment $synced */
+        $synced = DB::transaction(function () use ($payment, $notification): Payment {
             /** @var Order $order */
             $order = Order::query()
                 ->whereKey($payment->order_id)
@@ -478,6 +488,10 @@ final class PaymentService
 
             return $lockedPayment->refresh();
         });
+
+        $this->tableSessions->syncPaymentStatus($synced->order);
+
+        return $synced;
     }
 
     public function handleNotification(PaymentNotification $notification): ?PaymentWebhookResult
@@ -494,7 +508,8 @@ final class PaymentService
             return null;
         }
 
-        return DB::transaction(function () use ($lookup, $notification, $provider): PaymentWebhookResult {
+        /** @var PaymentWebhookResult $result */
+        $result = DB::transaction(function () use ($lookup, $notification, $provider): PaymentWebhookResult {
             /** @var Order $order */
             $order = Order::query()
                 ->whereKey($lookup->order_id)
@@ -530,6 +545,10 @@ final class PaymentService
 
             return new PaymentWebhookResult($payment->refresh(), duplicate: false, changed: $changed);
         });
+
+        $this->tableSessions->syncPaymentStatus($lookup->order);
+
+        return $result;
     }
 
     private function assertNotificationMatches(Payment $payment, PaymentNotification $notification): void

@@ -9,6 +9,7 @@ use App\Models\DiningTable;
 use App\Models\Order;
 use App\Models\Outlet;
 use App\Models\Payment;
+use App\Models\TableGroup;
 use App\Models\User;
 use Database\Seeders\RoleSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -248,7 +249,8 @@ it('does not replace an expired QRIS that has already been paid ([10.5])', funct
 
     expect(Payment::query()->count())->toBe(1)
         ->and($expired->fresh()?->status)->toBe(PaymentStatus::Paid)
-        ->and($this->order->fresh()?->payment_status)->toBe(PaymentStatus::Paid);
+        ->and($this->order->fresh()?->payment_status)->toBe(PaymentStatus::Paid)
+        ->and($this->table->fresh()?->status)->toBe(DiningTableStatus::Paid);
 
     Http::assertNotSent(fn ($request): bool => str_ends_with($request->url(), '/cancel') || str_ends_with($request->url(), '/v2/charge'));
 });
@@ -388,7 +390,7 @@ it('blocks order cancellation when reconciliation reveals the QRIS was paid ([10
     expect($payment->fresh()?->status)->toBe(PaymentStatus::Paid)
         ->and($this->order->fresh()?->payment_status)->toBe(PaymentStatus::Paid)
         ->and($this->order->fresh()?->status)->toBe(OrderStatus::Served)
-        ->and($this->table->fresh()?->status)->toBe(DiningTableStatus::Payment);
+        ->and($this->table->fresh()?->status)->toBe(DiningTableStatus::Paid);
 });
 
 it('refunds a paid order fully through Midtrans and records the audit trail', function () {
@@ -566,6 +568,7 @@ it('accepts a signed settlement callback as the only source of PAID ([10.3], [10
         ->and($payment->paid_at)->not->toBeNull()
         ->and($order?->payment_status)->toBe(PaymentStatus::Paid)
         ->and($order?->status)->toBe(OrderStatus::Served)
+        ->and($this->table->fresh()?->status)->toBe(DiningTableStatus::Paid)
         ->and($this->table->fresh()?->activeOrder()->exists())->toBeTrue();
 
     $replay = $this->postJson('/api/webhooks/payment', $payload);
@@ -577,6 +580,73 @@ it('accepts a signed settlement callback as the only source of PAID ([10.3], [10
 
     expect(Payment::query()->count())->toBe(1)
         ->and(DB::table('payment_webhook_events')->count())->toBe(1);
+});
+
+it('marks every table in an active group as paid after settlement ([11.19])', function () {
+    $group = TableGroup::factory()->for($this->outlet)->create();
+    $otherTable = DiningTable::factory()->for($this->outlet)->create([
+        'table_group_id' => $group->id,
+        'status' => DiningTableStatus::Payment,
+    ]);
+
+    $this->table->forceFill([
+        'table_group_id' => $group->id,
+        'status' => DiningTableStatus::Payment,
+    ])->save();
+
+    $this->order->forceFill(['table_group_id' => $group->id])->save();
+
+    $payment = Payment::factory()->for($this->order)->create([
+        'provider_order_id' => $this->order->code.'-01',
+        'amount' => 75_000,
+        'status' => PaymentStatus::Pending,
+    ]);
+
+    $this->order->forceFill(['payment_status' => PaymentStatus::Pending])->save();
+
+    $payload = midtransWebhookPayload(
+        providerOrderId: $payment->provider_order_id,
+        grossAmount: '75000.00',
+        transactionStatus: 'settlement',
+        providerTransactionId: 'midtrans-txn-group',
+    );
+
+    $this->postJson('/api/webhooks/payment', $payload)->assertOk();
+
+    expect($this->table->fresh()?->status)->toBe(DiningTableStatus::Paid)
+        ->and($otherTable->fresh()?->status)->toBe(DiningTableStatus::Paid);
+});
+
+it('keeps the table paid when the kitchen advances a settled order ([11.19])', function () {
+    $payment = Payment::factory()->for($this->order)->create([
+        'provider_order_id' => $this->order->code.'-01',
+        'amount' => 75_000,
+        'status' => PaymentStatus::Pending,
+    ]);
+
+    $this->order->forceFill(['payment_status' => PaymentStatus::Pending])->save();
+
+    $payload = midtransWebhookPayload(
+        providerOrderId: $payment->provider_order_id,
+        grossAmount: '75000.00',
+        transactionStatus: 'settlement',
+        providerTransactionId: 'midtrans-txn-advance',
+    );
+
+    $this->postJson('/api/webhooks/payment', $payload)->assertOk();
+
+    expect($this->table->fresh()?->status)->toBe(DiningTableStatus::Paid);
+
+    $this->order->forceFill(['status' => OrderStatus::New])->save();
+
+    withBearerToken($this, $this->kasirToken)
+        ->patchJson('/api/orders/'.$this->order->id.'/status', [
+            'status' => OrderStatus::Preparing->value,
+        ])
+        ->assertOk();
+
+    expect($this->order->fresh()?->status)->toBe(OrderStatus::Preparing)
+        ->and($this->table->fresh()?->status)->toBe(DiningTableStatus::Paid);
 });
 
 it('notifies the cashier once after a customer completes QRIS payment ([10.14])', function () {
@@ -647,6 +717,8 @@ it('closes the table only after verified payment and returns it to available ([1
 
     $this->postJson('/api/webhooks/payment', $payload)->assertOk();
 
+    expect($this->table->fresh()?->status)->toBe(DiningTableStatus::Paid);
+
     withBearerToken($this, $this->kasirToken)
         ->postJson('/api/tables/'.$this->table->id.'/close', ['reason' => 'Pembayaran QRIS lunas'])
         ->assertOk()
@@ -715,7 +787,8 @@ it('never downgrades a paid payment from a late failure callback ([10.4])', func
         ->assertJsonPath('data.changed', false);
 
     expect($payment->fresh()?->status)->toBe(PaymentStatus::Paid)
-        ->and($this->order->fresh()?->payment_status)->toBe(PaymentStatus::Paid);
+        ->and($this->order->fresh()?->payment_status)->toBe(PaymentStatus::Paid)
+        ->and($this->table->fresh()?->status)->toBe(DiningTableStatus::Paid);
 });
 
 it('rejects invalid signatures and mismatched amounts before changing payment state ([10.3], [10.4])', function () {

@@ -68,11 +68,13 @@ final class OrderStatusService
 
             $previousOrderStatus = $lockedOrder->status;
             $previousTableStatus = $lockedTable->status;
-            $targetTableStatus = match ($target) {
-                OrderStatus::Preparing => DiningTableStatus::Processing,
-                OrderStatus::Ready => DiningTableStatus::Ready,
-                default => DiningTableStatus::Payment,
-            };
+            $targetTableStatus = $lockedOrder->payment_status === PaymentStatus::Paid
+                ? DiningTableStatus::Paid
+                : match ($target) {
+                    OrderStatus::Preparing => DiningTableStatus::Processing,
+                    OrderStatus::Ready => DiningTableStatus::Ready,
+                    default => DiningTableStatus::Payment,
+                };
 
             $lockedOrder->forceFill(['status' => $target])->save();
 

@@ -270,14 +270,210 @@ final class TableSessionService
         return $result['session']->load(['openedBy', 'closedBy']);
     }
 
+    /**
+     * Sinkronkan status meja setelah pembayaran lunas/refund ([11.19]).
+     *
+     * Dipanggil setelah transaksi pembayaran commit agar urutan lock tetap
+     * table -> order dan tidak deadlock dengan PaymentService.
+     */
+    public function syncPaymentStatus(Order $order): void
+    {
+        $result = DB::transaction(function () use ($order): array {
+            /** @var Order|null $snapshot */
+            $snapshot = Order::query()->find($order->getKey());
+
+            if ($snapshot === null || ! $snapshot->status->isActive()) {
+                return ['tables' => [], 'session' => null];
+            }
+
+            /** @var Collection<int, DiningTable> $tables */
+            $tables = DiningTable::query()
+                ->where(function ($query) use ($snapshot): void {
+                    $query->whereKey($snapshot->dining_table_id);
+
+                    if ($snapshot->table_group_id !== null) {
+                        $query->orWhere('table_group_id', $snapshot->table_group_id);
+                    }
+                })
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
+
+            /** @var Order|null $lockedOrder */
+            $lockedOrder = Order::query()
+                ->whereKey($order->getKey())
+                ->lockForUpdate()
+                ->first();
+
+            if ($lockedOrder === null || ! $lockedOrder->status->isActive()) {
+                return ['tables' => [], 'session' => null];
+            }
+
+            $target = match ($lockedOrder->payment_status) {
+                PaymentStatus::Paid => DiningTableStatus::Paid,
+                PaymentStatus::Refunded => DiningTableStatus::Payment,
+                default => null,
+            };
+
+            if ($target === null) {
+                return ['tables' => [], 'session' => $lockedOrder];
+            }
+
+            $changedTables = [];
+
+            foreach ($tables as $table) {
+                if ($target === DiningTableStatus::Payment && $table->status !== DiningTableStatus::Paid) {
+                    continue;
+                }
+
+                if ($table->status === $target) {
+                    continue;
+                }
+
+                $previous = $table->status;
+                $table->update(['status' => $target]);
+                $changedTables[] = ['table' => $table, 'previous' => $previous];
+            }
+
+            return ['tables' => $changedTables, 'session' => $lockedOrder];
+        });
+
+        foreach ($result['tables'] as $item) {
+            event(new TableStatusChanged($item['table'], $item['previous'], $result['session']));
+        }
+    }
+
+    /**
+     * Tutup paksa sesi meja yang nyangkut ([11.20]).
+     *
+     * Sesi lunas ditutup normal. Sesi yang belum lunas dibatalkan tanpa
+     * menghapus record pembayaran; payment pending ditandai gagal.
+     *
+     * @return array{
+     *     session: Order|null,
+     *     previous: DiningTableStatus,
+     *     previous_session_status: OrderStatus|null,
+     *     outcome: string,
+     *     changed: bool,
+     *     pending_payments_failed: int,
+     *     other_group_tables: array<int, array{table: DiningTable, previous: DiningTableStatus}>
+     * }
+     */
+    public function forceClose(DiningTable $table, User $closedBy, string $reason): array
+    {
+        $result = DB::transaction(function () use ($table, $closedBy, $reason): array {
+            $locked = $this->lockTable($table);
+
+            /** @var Order|null $session */
+            $session = $locked->activeOrder()->lockForUpdate()->first();
+
+            $previous = $locked->status;
+            $previousSessionStatus = $session?->status;
+            $pendingPaymentsFailed = 0;
+
+            if ($session !== null && $session->payment_status === PaymentStatus::Paid) {
+                $outcome = 'closed';
+                $session->forceFill([
+                    'status' => OrderStatus::Paid,
+                    'closed_by' => $closedBy->getKey(),
+                    'closed_at' => now(),
+                    'notes' => $this->appendForceCloseNote($session->notes, $reason),
+                ])->save();
+            } elseif ($session !== null) {
+                $outcome = 'cancelled';
+
+                $pendingPaymentsFailed = $session->payments()
+                    ->where('status', PaymentStatus::Pending->value)
+                    ->update([
+                        'status' => PaymentStatus::Failed->value,
+                        'failed_at' => now(),
+                        'failure_reason' => 'force_closed',
+                        'updated_at' => now(),
+                    ]);
+
+                $session->forceFill([
+                    'status' => OrderStatus::Cancelled,
+                    'closed_by' => $closedBy->getKey(),
+                    'closed_at' => now(),
+                    'notes' => $this->appendForceCloseNote($session->notes, $reason),
+                ])->save();
+            } else {
+                $outcome = $previous === DiningTableStatus::Available ? 'no_session' : 'released';
+            }
+
+            $groupId = $session->table_group_id ?? $locked->table_group_id;
+            $otherGroupTables = [];
+
+            if ($groupId !== null) {
+                TableGroup::query()
+                    ->whereKey($groupId)
+                    ->lockForUpdate()
+                    ->update([
+                        'status' => TableGroupStatus::Closed,
+                        'closed_at' => now(),
+                    ]);
+
+                /** @var Collection<int, DiningTable> $otherTables */
+                $otherTables = DiningTable::query()
+                    ->where('table_group_id', $groupId)
+                    ->where('id', '!=', $locked->id)
+                    ->lockForUpdate()
+                    ->get();
+
+                foreach ($otherTables as $otherTable) {
+                    $otherPrevious = $otherTable->status;
+                    $otherTable->update([
+                        'table_group_id' => null,
+                        'status' => DiningTableStatus::Available,
+                    ]);
+                    $otherGroupTables[] = ['table' => $otherTable, 'previous' => $otherPrevious];
+                }
+
+                $locked->table_group_id = null;
+            }
+
+            $changed = $locked->status !== DiningTableStatus::Available
+                || $locked->isDirty('table_group_id');
+
+            if ($changed) {
+                $locked->status = DiningTableStatus::Available;
+                $locked->save();
+            }
+
+            return [
+                'session' => $session,
+                'previous' => $previous,
+                'previous_session_status' => $previousSessionStatus,
+                'outcome' => $outcome,
+                'changed' => $changed,
+                'pending_payments_failed' => $pendingPaymentsFailed,
+                'other_group_tables' => $otherGroupTables,
+            ];
+        });
+
+        $table->refresh();
+
+        if ($result['changed']) {
+            event(new TableStatusChanged($table, $result['previous'], $result['session']));
+        }
+
+        foreach ($result['other_group_tables'] as $item) {
+            if ($item['previous'] !== DiningTableStatus::Available) {
+                event(new TableStatusChanged($item['table'], $item['previous'], null));
+            }
+        }
+
+        return $result;
+    }
+
     public function transition(DiningTable $table, DiningTableStatus $target): DiningTable
     {
         $result = DB::transaction(function () use ($table, $target): array {
             $locked = $this->lockTable($table);
             $previous = $locked->status;
 
-            if (in_array($target, [DiningTableStatus::Available, DiningTableStatus::Occupied], true)) {
-                abort(Response::HTTP_CONFLICT, 'Gunakan endpoint buka atau tutup meja untuk status tersebut.');
+            if (in_array($target, [DiningTableStatus::Available, DiningTableStatus::Occupied, DiningTableStatus::Paid], true)) {
+                abort(Response::HTTP_CONFLICT, 'Gunakan endpoint buka, tutup, atau pembayaran untuk status tersebut.');
             }
 
             if ($previous === $target) {
@@ -338,6 +534,15 @@ final class TableSessionService
         }
 
         return $table;
+    }
+
+    private function appendForceCloseNote(?string $notes, string $reason): string
+    {
+        $entry = sprintf('[Force close %s] %s', now()->toIso8601String(), trim($reason));
+
+        return $notes === null || trim($notes) === ''
+            ? $entry
+            : $notes."\n".$entry;
     }
 
     private function lockTable(DiningTable $table): DiningTable
