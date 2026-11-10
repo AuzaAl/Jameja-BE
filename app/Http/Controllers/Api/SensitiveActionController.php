@@ -3,7 +3,11 @@
 namespace App\Http\Controllers\Api;
 
 use App\Enums\Permission;
-use App\Services\Audit\SensitiveActionLogger;
+use App\Http\Resources\OrderItemResource;
+use App\Http\Resources\OrderResource;
+use App\Models\Order;
+use App\Models\OrderItem;
+use App\Services\Orders\SensitiveOrderActionService;
 use App\Support\ApiResponse;
 use App\Support\OutletContext;
 use Illuminate\Http\JsonResponse;
@@ -13,12 +17,12 @@ use Spatie\Activitylog\Models\Activity;
 class SensitiveActionController
 {
     /**
-     * Aksi Sensitif: Void item / pesanan ([05.17]).
+     * Aksi Sensitif: Void item pesanan ([05.17]).
      * Hanya role dengan hak 'orders.void' (Admin) yang dapat mengakses.
      */
     public function void(
         Request $request,
-        SensitiveActionLogger $logger,
+        SensitiveOrderActionService $actionService,
         OutletContext $outletContext,
     ): JsonResponse {
         $user = $request->user();
@@ -32,33 +36,40 @@ class SensitiveActionController
         }
 
         $validated = $request->validate([
-            'order_id' => ['required', 'integer'],
-            'item_name' => ['required', 'string', 'max:255'],
+            'order_id' => ['required', 'integer', 'exists:orders,id'],
+            'item_id' => ['nullable', 'integer', 'exists:order_items,id'],
+            'item_name' => ['nullable', 'string', 'max:255'],
             'reason' => ['required', 'string', 'min:3', 'max:255'],
         ]);
 
         $outletId = $outletContext->id($request);
 
-        // Subject dummy/user jika tabel order riil belum dibuat pada sprint ini
-        $activity = $logger->record(
+        /** @var Order $order */
+        $order = Order::query()
+            ->where('outlet_id', $outletId)
+            ->whereKey($validated['order_id'])
+            ->firstOrFail();
+
+        $result = $actionService->voidItem(
+            order: $order,
             user: $user,
-            action: 'void',
-            subject: $user,
-            description: sprintf('Void item "%s" pada order #%d. Alasan: %s', $validated['item_name'], $validated['order_id'], $validated['reason']),
-            properties: [
-                'order_id' => $validated['order_id'],
-                'item_name' => $validated['item_name'],
-                'reason' => $validated['reason'],
-                'outlet_id' => $outletId,
-                'action_type' => 'void',
-            ],
+            itemId: $validated['item_id'] ?? null,
+            itemName: $validated['item_name'] ?? null,
+            reason: $validated['reason'],
         );
+
+        $activity = Activity::query()
+            ->where('log_name', 'sensitive_action')
+            ->where('subject_type', OrderItem::class)
+            ->where('subject_id', $result['item']->id)
+            ->latest('id')
+            ->first();
 
         return ApiResponse::success([
             'voided' => true,
-            'order_id' => $validated['order_id'],
-            'item_name' => $validated['item_name'],
-            'audit_log_id' => $activity->getKey(),
+            'order' => new OrderResource($result['order']),
+            'voided_item' => new OrderItemResource($result['item']),
+            'audit_log_id' => $activity?->getKey(),
         ], 'Item berhasil di-void dan dicatat ke audit log.');
     }
 
@@ -68,7 +79,7 @@ class SensitiveActionController
      */
     public function discount(
         Request $request,
-        SensitiveActionLogger $logger,
+        SensitiveOrderActionService $actionService,
         OutletContext $outletContext,
     ): JsonResponse {
         $user = $request->user();
@@ -82,32 +93,38 @@ class SensitiveActionController
         }
 
         $validated = $request->validate([
-            'order_id' => ['required', 'integer'],
+            'order_id' => ['required', 'integer', 'exists:orders,id'],
             'discount_amount' => ['required', 'integer', 'min:1'],
             'reason' => ['required', 'string', 'min:3', 'max:255'],
         ]);
 
         $outletId = $outletContext->id($request);
 
-        $activity = $logger->record(
+        /** @var Order $order */
+        $order = Order::query()
+            ->where('outlet_id', $outletId)
+            ->whereKey($validated['order_id'])
+            ->firstOrFail();
+
+        $result = $actionService->applyDiscount(
+            order: $order,
             user: $user,
-            action: 'discount',
-            subject: $user,
-            description: sprintf('Diskon sebesar Rp %s pada order #%d. Alasan: %s', number_format((float) $validated['discount_amount'], 0, ',', '.'), $validated['order_id'], $validated['reason']),
-            properties: [
-                'order_id' => $validated['order_id'],
-                'discount_amount' => $validated['discount_amount'],
-                'reason' => $validated['reason'],
-                'outlet_id' => $outletId,
-                'action_type' => 'discount',
-            ],
+            discountAmount: (int) $validated['discount_amount'],
+            reason: $validated['reason'],
         );
+
+        $activity = Activity::query()
+            ->where('log_name', 'sensitive_action')
+            ->where('subject_type', Order::class)
+            ->where('subject_id', $order->id)
+            ->latest('id')
+            ->first();
 
         return ApiResponse::success([
             'discount_applied' => true,
-            'order_id' => $validated['order_id'],
+            'order' => new OrderResource($result['order']),
             'discount_amount' => $validated['discount_amount'],
-            'audit_log_id' => $activity->getKey(),
+            'audit_log_id' => $activity?->getKey(),
         ], 'Diskon berhasil diberikan dan dicatat ke audit log.');
     }
 

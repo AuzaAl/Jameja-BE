@@ -4,6 +4,7 @@ namespace App\Providers;
 
 use App\Contracts\Payments\PaymentGateway;
 use App\Enums\Role;
+use App\Models\User;
 use App\Services\Payments\Gateways\MidtransGateway;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
@@ -37,6 +38,14 @@ class AppServiceProvider extends ServiceProvider
         // Admin role implicitly has all permissions (Super Admin gate)
         Gate::before(function ($user, $ability) {
             return $user->hasRole(Role::Admin->value) ? true : null;
+        });
+
+        Gate::define('viewPulse', function (?User $user): bool {
+            if ($this->app->environment('local')) {
+                return true;
+            }
+
+            return $user !== null && $user->hasRole(Role::Admin->value);
         });
 
         // Public QR endpoints: scanned by anyone, must be abuse-resistant.

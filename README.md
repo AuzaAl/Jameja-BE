@@ -15,7 +15,7 @@ Pasangan repo: `Jameja-Fe` (Next.js). Dokumen stack: `STACK.md` di repo induk.
 | Queue UI | Horizon (Linux/Docker saja — butuh `pcntl`/`posix`) |
 | RBAC + audit | Spatie Permission 8 + Activitylog 5 |
 | API docs | Scramble (`/docs/api`, JSON di `/docs/api.json`) |
-| Observability | Pulse (`/pulse`), Telescope (`/telescope`, dev saja) |
+| Observability | Pulse (`/pulse`), JSON logs + `X-Request-ID`, Telescope (`/telescope`, dev saja) |
 | Quality | Pest 4 + Pint + Larastan (PHPStan level 6) |
 
 ## Cara jalan (Docker — environment utama)
@@ -137,6 +137,36 @@ Token Echo dikirim lewat header `Authorization: Bearer ...`; SPA memakai cookie
 Kontrak lengkap channel, daftar event, dan contoh payload ada di
 [docs/realtime.md](docs/realtime.md). Broadcast diproses worker pada queue `realtime`
 dengan supervisor Horizon terpisah dari `printing` dan `default`.
+
+## Observability (Pulse & log terstruktur)
+
+Pulse aktif secara default (`PULSE_ENABLED=true`) dan tersedia di `/pulse`. Dashboard
+hanya dapat diakses admin; pada `APP_ENV=local` semua pengguna diizinkan agar mudah
+dipakai saat development. Worker `pulse:check` berjalan sebagai service Docker `pulse`
+untuk merekam metrik server. Tanpa Docker jalankan `php artisan pulse:check` di
+terminal terpisah. Konfigurasi recorder ada di `config/pulse.php`. Pada Windows native,
+metrik server Pulse terbatas karena `wmic` tidak tersedia; gunakan service Docker
+`pulse` untuk hasil lengkap.
+
+Log aplikasi memakai channel JSON harian (`LOG_STACK=json`) di
+`storage/logs/laravel.json.log`. Setiap request mendapat `X-Request-ID` (dipakai ulang
+jika header masuk valid, atau dibuat UUID baru), header yang sama dikembalikan pada
+respons sukses maupun error. Nilai tersebut masuk ke `Context` sehingga otomatis
+muncul di log lain dan ikut terbawa ke queued job. Log penyelesaian request berisi
+`request_id`, method, path, status, durasi, user, dan outlet; path `/api/health`,
+`/up`, dan `/pulse*` tidak dicatat agar tidak membanjiri log.
+
+```env
+LOG_STACK=json
+LOG_JSON_STACKTRACES=true
+LOG_HTTP_REQUESTS=true
+PULSE_ENABLED=true
+```
+
+Gunakan `request_id` sebagai kata kunci pertama saat menelusuri masalah. Request body,
+token, dan data pembayaran tidak dicatat. Set `LOG_HTTP_REQUESTS=false` bila log akses
+per request tidak diperlukan. Saat deploy, pastikan `storage/logs` dapat ditulis dan
+lakukan rotasi/retensi file JSON sesuai kebijakan operasional.
 
 ## Menu & foto cloud
 
@@ -509,23 +539,24 @@ konfigurasi ada di [docs/printing.md](docs/printing.md).
 
 ## Cara jalan (Docker — full stack)
 
-Docker Compose menjalankan seluruh stack: Laravel, Horizon, Reverb, PostgreSQL 18,
-Redis 8, dan Mailpit. Service `init` otomatis menjalankan `composer install`,
-migrasi, dan seeder sebelum aplikasi start.
+Docker Compose menjalankan seluruh stack: Laravel, Horizon, Pulse worker, Reverb,
+PostgreSQL 18, Redis 8, dan Mailpit. Service `init` otomatis menjalankan
+`composer install`, migrasi, dan seeder sebelum aplikasi start.
 
 ```powershell
 .\scripts\docker-dev.ps1 up
 .\scripts\docker-dev.ps1 ps
-.\scripts\docker-dev.ps1 logs init app horizon reverb
+.\scripts\docker-dev.ps1 logs init app horizon pulse reverb
 ```
 
 | Service | URL / Port | Keterangan |
 |---|---|---|
-| API | http://localhost:8000 | health: `/api/health`, docs: `/docs/api` |
+| API | http://localhost:8000 | health: `/api/health`, docs: `/docs/api`, Pulse: `/pulse` |
 | Reverb | `ws://localhost:8080` | key: `jameja-local-key-0123456789abcdef` |
 | Mailpit | http://localhost:8025 | SMTP: `localhost:1025` |
 | PostgreSQL | `localhost:5432` | DB/user: `jameja`, password: `secret` |
 | Redis | `localhost:6379` | cache, session, queue, Horizon |
+| Pulse worker | — | `php artisan pulse:check` untuk metrik server |
 
 `docker-compose.yml` meng-override env koneksi DB/Redis/Reverb/Mailpit, jadi tidak
 perlu mengubah `.env` untuk mode Docker. Untuk reset total (DB, Redis, vendor):

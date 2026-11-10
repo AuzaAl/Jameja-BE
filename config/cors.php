@@ -21,21 +21,38 @@ return [
         'sanctum/csrf-cookie',
     ],
 
-    'allowed_methods' => ['*'],
+    'allowed_methods' => ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
 
-    'allowed_origins' => array_values(array_unique(array_filter([
-        env('FRONTEND_URL', 'http://localhost:3000'),
-        'http://localhost:3000',
-        'http://127.0.0.1:3000',
-    ]))),
+    'allowed_origins' => array_values(array_unique(array_filter(array_merge(
+        [
+            env('FRONTEND_URL', 'http://localhost:3000'),
+        ],
+        env('APP_ENV', 'production') !== 'production'
+            ? ['http://localhost:3000', 'http://127.0.0.1:3000']
+            : []
+    )))),
 
     'allowed_origins_patterns' => [],
 
-    'allowed_headers' => ['*'],
+    'allowed_headers' => [
+        'Accept',
+        'Authorization',
+        'Content-Type',
+        'Idempotency-Key',
+        'Origin',
+        'X-Requested-With',
+        'X-CSRF-TOKEN',
+        'X-XSRF-TOKEN',
+        'X-Request-ID',
+    ],
 
-    'exposed_headers' => ['Idempotent-Replayed'],
+    'exposed_headers' => [
+        'Idempotent-Replayed',
+        'X-Request-ID',
+        'Retry-After',
+    ],
 
-    'max_age' => 0,
+    'max_age' => 3600,
 
     'supports_credentials' => true,
 

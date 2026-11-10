@@ -9,6 +9,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Carbon;
 
 /**
  * @property int $id
@@ -20,6 +21,9 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property int $line_total
  * @property Station $station
  * @property string|null $notes
+ * @property Carbon|null $voided_at
+ * @property int|null $voided_by
+ * @property string|null $void_reason
  *
  * @use HasFactory<OrderItemFactory>
  */
@@ -32,6 +36,9 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
     'line_total',
     'station',
     'notes',
+    'voided_at',
+    'voided_by',
+    'void_reason',
 ])]
 class OrderItem extends Model
 {
@@ -72,6 +79,8 @@ class OrderItem extends Model
             'quantity' => 'integer',
             'line_total' => 'integer',
             'station' => Station::class,
+            'voided_at' => 'datetime',
+            'voided_by' => 'integer',
         ];
     }
 }

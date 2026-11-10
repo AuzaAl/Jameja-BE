@@ -4,6 +4,8 @@ use App\Enums\DiningTableStatus;
 use App\Enums\Permission as PermissionEnum;
 use App\Enums\Role as RoleEnum;
 use App\Models\DiningTable;
+use App\Models\Order;
+use App\Models\OrderItem;
 use App\Models\Outlet;
 use App\Models\User;
 use Database\Seeders\RoleSeeder;
@@ -66,6 +68,21 @@ it('seeds all 5 roles and granular permissions ([05.15], [05.16])', function () 
 
 it('restricts void to admin only and logs to activitylog ([05.16], [05.17])', function () {
     $outlet = Outlet::factory()->create();
+    $table = DiningTable::factory()->for($outlet)->create();
+    $order = Order::factory()->newOrder()->create([
+        'outlet_id' => $outlet->id,
+        'dining_table_id' => $table->id,
+    ]);
+    OrderItem::factory()->create([
+        'order_id' => $order->id,
+        'menu_name' => 'Nasi Goreng',
+        'line_total' => 30000,
+    ]);
+    OrderItem::factory()->create([
+        'order_id' => $order->id,
+        'menu_name' => 'Es Teh',
+        'line_total' => 10000,
+    ]);
 
     $admin = User::factory()->create();
     $admin->assignRole(RoleEnum::Admin->value);
@@ -87,7 +104,7 @@ it('restricts void to admin only and logs to activitylog ([05.16], [05.17])', fu
     // Kasir is blocked from void
     withStaffToken($this, $kasirToken)
         ->postJson('/api/actions/void', [
-            'order_id' => 101,
+            'order_id' => $order->id,
             'item_name' => 'Nasi Goreng',
             'reason' => 'Salah input',
         ])
@@ -96,7 +113,7 @@ it('restricts void to admin only and logs to activitylog ([05.16], [05.17])', fu
     // Waiter is blocked from void
     withStaffToken($this, $waiterToken)
         ->postJson('/api/actions/void', [
-            'order_id' => 101,
+            'order_id' => $order->id,
             'item_name' => 'Nasi Goreng',
             'reason' => 'Salah input',
         ])
@@ -105,7 +122,7 @@ it('restricts void to admin only and logs to activitylog ([05.16], [05.17])', fu
     // Admin is allowed and action is logged
     $response = withStaffToken($this, $adminToken)
         ->postJson('/api/actions/void', [
-            'order_id' => 101,
+            'order_id' => $order->id,
             'item_name' => 'Nasi Goreng',
             'reason' => 'Pelanggan membatalkan sebelum dimasak',
         ]);
@@ -121,12 +138,22 @@ it('restricts void to admin only and logs to activitylog ([05.16], [05.17])', fu
 
     expect($activity)->not->toBeNull()
         ->and($activity->causer_id)->toBe($admin->id)
-        ->and($activity->properties['order_id'])->toBe(101)
+        ->and($activity->properties['order_id'])->toBe($order->id)
         ->and($activity->properties['reason'])->toBe('Pelanggan membatalkan sebelum dimasak');
 });
 
 it('allows admin and kasir to apply discounts and blocks waiter ([05.17])', function () {
     $outlet = Outlet::factory()->create();
+    $table = DiningTable::factory()->for($outlet)->create();
+    $order = Order::factory()->newOrder()->create([
+        'outlet_id' => $outlet->id,
+        'dining_table_id' => $table->id,
+    ]);
+    OrderItem::factory()->create([
+        'order_id' => $order->id,
+        'menu_name' => 'Nasi Goreng',
+        'line_total' => 50000,
+    ]);
 
     $kasir = User::factory()->create(['outlet_id' => $outlet->id]);
     $kasir->assignRole(RoleEnum::Kasir->value);
@@ -140,7 +167,7 @@ it('allows admin and kasir to apply discounts and blocks waiter ([05.17])', func
     // Waiter is blocked from discount
     withStaffToken($this, $waiterToken)
         ->postJson('/api/actions/discount', [
-            'order_id' => 202,
+            'order_id' => $order->id,
             'discount_amount' => 10000,
             'reason' => 'Promo member',
         ])
@@ -149,7 +176,7 @@ it('allows admin and kasir to apply discounts and blocks waiter ([05.17])', func
     // Kasir is allowed to apply discount
     $response = withStaffToken($this, $kasirToken)
         ->postJson('/api/actions/discount', [
-            'order_id' => 202,
+            'order_id' => $order->id,
             'discount_amount' => 10000,
             'reason' => 'Promo member VIP',
         ]);

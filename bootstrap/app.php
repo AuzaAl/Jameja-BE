@@ -2,6 +2,8 @@
 
 use App\Exceptions\Payments\InvalidPaymentNotificationException;
 use App\Exceptions\Payments\PaymentGatewayException;
+use App\Http\Middleware\AddSecurityHeaders;
+use App\Http\Middleware\AssignRequestId;
 use App\Http\Middleware\EnsureIdempotency;
 use App\Http\Middleware\EnsureOutletSelected;
 use App\Http\Middleware\EnsurePasswordChanged;
@@ -12,6 +14,7 @@ use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Context;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
@@ -29,6 +32,10 @@ return Application::configure(basePath: dirname(__DIR__))
         ['middleware' => ['web', 'auth:sanctum', 'session.unlocked', 'password.changed']],
     )
     ->withMiddleware(function (Middleware $middleware): void {
+        // [14.3] Correlate every request log with its response via `X-Request-ID`.
+        $middleware->append(AssignRequestId::class);
+        $middleware->append(AddSecurityHeaders::class);
+
         // [01.14] Replay-safe order/payment submits via `Idempotency-Key` header.
         $middleware->alias([
             'idempotency' => EnsureIdempotency::class,
@@ -48,6 +55,16 @@ return Application::configure(basePath: dirname(__DIR__))
         $exceptions->shouldRenderJsonWhen(fn (Request $request, Throwable $e) => $request->is('api/*')
             || $request->is('broadcasting/*')
             || $request->expectsJson());
+
+        $exceptions->respond(function (Response $response): Response {
+            $requestId = Context::get('request_id');
+
+            if (is_string($requestId) && $requestId !== '') {
+                $response->headers->set('X-Request-ID', $requestId);
+            }
+
+            return $response;
+        });
 
         $isApi = fn (Request $request) => $request->is('api/*')
             || $request->is('broadcasting/*')

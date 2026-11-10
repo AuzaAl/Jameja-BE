@@ -48,8 +48,11 @@ x-app: &app
     MAIL_FROM_NAME: JaMeja
 
     TELESCOPE_ENABLED: "false"
-    PULSE_ENABLED: "false"
+    PULSE_ENABLED: "true"
     HORIZON_ENABLED: "true"
+
+    LOG_STACK: json
+    LOG_HTTP_REQUESTS: "true"
 
   # Allows containers to reach a print agent running on the Docker host.
   extra_hosts:
@@ -104,6 +107,19 @@ services:
     <<: *app
     container_name: jameja-horizon
     command: php artisan horizon
+    depends_on:
+      init:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  pulse:
+    <<: *app
+    container_name: jameja-pulse
+    command: php artisan pulse:check
     depends_on:
       init:
         condition: service_completed_successfully
