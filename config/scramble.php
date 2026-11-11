@@ -1,6 +1,8 @@
 <?php
 
 use Dedoc\Scramble\Http\Middleware\RestrictedDocsAccess;
+use Dedoc\Scramble\SecurityDocumentation\MiddlewareAuthSecurityStrategy;
+use Dedoc\Scramble\Support\Generator\SecurityScheme;
 
 return [
     /*
@@ -45,16 +47,46 @@ return [
         /*
          * API version.
          */
-        'version' => env('API_VERSION', '0.0.1'),
+        'version' => env('API_VERSION', '1.0.0'),
 
         /*
          * Description rendered on the home page of the API documentation (`/docs/api`).
          */
-        'description' => '',
+        'description' => <<<'MARKDOWN'
+            JaMeJa restaurant POS API. Semua endpoint menggunakan prefix `/api`.
+
+            **Autentikasi**
+
+            - Bearer token Sanctum: `Authorization: Bearer <token>`.
+            - Atau cookie SPA + CSRF (`/sanctum/csrf-cookie`) untuk frontend first-party.
+            - Staff auto memakai outlet yang ditugaskan; admin wajib memilih outlet lewat
+              `PUT /api/auth/outlet`. Semua endpoint outlet memakai header/token context tersebut.
+            - Sesi terkunci otomatis membalas `423` dengan `code: session_locked`.
+              Akun wajib ganti password hanya dapat mengakses `me`, `logout`, `unlock`,
+              dan `change-password`.
+
+            **Envelope respons**
+
+            ```json
+            { "success": true, "message": "OK", "data": {}, "meta": {} }
+            ```
+
+            Error memakai `success: false`, `message`, `data`, opsional `errors`, dan `code`.
+            Error API selalu JSON (tidak pernah HTML).
+
+            **Idempotensi**
+
+            POST pembuatan order, tambah item, dan order QR wajib mengirim header
+            `Idempotency-Key`. Key yang sama memutar ulang respons tanpa membuat data ganda.
+
+            **Realtime**
+
+            Channel dan payload Reverb ada di `docs/realtime.md`.
+            MARKDOWN,
     ],
 
     'ui' => [
-        'title' => null,
+        'title' => 'JaMeJa API',
     ],
 
     /*
@@ -65,9 +97,12 @@ return [
         'enabled' => env('SCRAMBLE_DEV_TOOLS', env('APP_DEBUG', false)),
     ],
 
-    'renderer' => 'elements',
+    'renderer' => 'swagger',
 
     'renderers' => [
+        'swagger' => [
+            'view' => 'scramble::swagger',
+        ],
         /*
          * Stoplight Elements config options: https://docs.stoplight.io/docs/elements/b074dc47b2826-elements-configuration-options
          */
@@ -148,6 +183,12 @@ return [
      */
     'flatten_deep_query_parameters' => true,
 
+    /*
+     * Outside `local`, documentation access is only allowed when this flag is enabled.
+     * `RestrictedDocsAccess` checks the `viewApiDocs` gate defined in AppServiceProvider.
+     */
+    'docs_enabled' => filter_var(env('SCRAMBLE_ENABLED', false), FILTER_VALIDATE_BOOLEAN),
+
     'middleware' => [
         'web',
         RestrictedDocsAccess::class,
@@ -177,6 +218,11 @@ return [
      *     ],
      * ],
      */
-    // 'security_strategy' => \Dedoc\Scramble\SecurityDocumentation\MiddlewareAuthSecurityStrategy::class,
-    'security_strategy' => null,
+    'security_strategy' => [
+        MiddlewareAuthSecurityStrategy::class,
+        [
+            'middleware' => ['auth', 'auth:*'],
+            'scheme' => SecurityScheme::http('bearer')->setDescription('Sanctum bearer token'),
+        ],
+    ],
 ];

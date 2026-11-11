@@ -13,7 +13,7 @@ jobs:
       PHP_VERSION: 8.5
     defaults:
       run:
-        working-directory: ./Jameja-BE
+        working-directory: .
     
     steps:
       - name: Checkout code

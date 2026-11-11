@@ -6,6 +6,8 @@ use App\Contracts\Payments\PaymentGateway;
 use App\Enums\Role;
 use App\Models\User;
 use App\Services\Payments\Gateways\MidtransGateway;
+use App\Support\Documentation\SwaggerDocumentTransformer;
+use Dedoc\Scramble\Scramble;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
@@ -46,6 +48,22 @@ class AppServiceProvider extends ServiceProvider
             }
 
             return $user !== null && $user->hasRole(Role::Admin->value);
+        });
+
+        // Docs are always available locally. Outside local, opt in explicitly with
+        // SCRAMBLE_ENABLED=true when the deployment can expose the API reference.
+        Gate::define('viewApiDocs', function (?User $user): bool {
+            return $this->app->environment('local')
+                || (bool) config('scramble.docs_enabled', false);
+        });
+
+        Scramble::configure()->withDocumentTransformers(SwaggerDocumentTransformer::class);
+
+        // Baseline API protection per authenticated user (or IP for guests).
+        RateLimiter::for('api', function (Request $request) {
+            $key = $request->user()?->getAuthIdentifier() ?? $request->ip();
+
+            return Limit::perMinute(120)->by('api|'.$key);
         });
 
         // Public QR endpoints: scanned by anyone, must be abuse-resistant.

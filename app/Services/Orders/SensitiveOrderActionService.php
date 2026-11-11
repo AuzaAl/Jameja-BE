@@ -9,6 +9,7 @@ use App\Models\User;
 use App\Services\Audit\SensitiveActionLogger;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
+use Spatie\Activitylog\Models\Activity;
 use Symfony\Component\HttpFoundation\Response;
 
 final class SensitiveOrderActionService
@@ -16,7 +17,7 @@ final class SensitiveOrderActionService
     public function __construct(private readonly SensitiveActionLogger $logger) {}
 
     /**
-     * @return array{order: Order, item: OrderItem}
+     * @return array{order: Order, item: OrderItem, activity: Activity}
      */
     public function voidItem(Order $order, User $user, ?int $itemId, ?string $itemName, string $reason): array
     {
@@ -32,17 +33,26 @@ final class SensitiveOrderActionService
             $itemQuery = $lockedOrder->items()->lockForUpdate();
 
             if ($itemId !== null) {
-                $itemQuery->whereKey($itemId);
+                $item = $itemQuery->whereKey($itemId)->first();
             } elseif ($itemName !== null) {
-                $itemQuery->where('menu_name', $itemName)->whereNull('voided_at');
+                $matchingItems = $itemQuery
+                    ->where('menu_name', $itemName)
+                    ->whereNull('voided_at')
+                    ->limit(2)
+                    ->get();
+
+                if ($matchingItems->count() > 1) {
+                    throw ValidationException::withMessages([
+                        'item_id' => 'Nama item cocok dengan lebih dari satu baris. Gunakan item_id agar void tidak salah sasaran.',
+                    ]);
+                }
+
+                $item = $matchingItems->first();
             } else {
                 throw ValidationException::withMessages([
                     'item_id' => 'ID item atau nama item wajib diisi.',
                 ]);
             }
-
-            /** @var OrderItem|null $item */
-            $item = $itemQuery->first();
 
             if ($item === null) {
                 throw ValidationException::withMessages([
@@ -80,7 +90,7 @@ final class SensitiveOrderActionService
             $lockedOrder->recalculate();
             $lockedOrder->save();
 
-            $this->logger->record(
+            $activity = $this->logger->record(
                 user: $user,
                 action: 'void',
                 subject: $item,
@@ -107,12 +117,13 @@ final class SensitiveOrderActionService
             return [
                 'order' => $lockedOrder->load(['items', 'openedBy']),
                 'item' => $item->fresh(),
+                'activity' => $activity,
             ];
         });
     }
 
     /**
-     * @return array{order: Order}
+     * @return array{order: Order, activity: Activity}
      */
     public function applyDiscount(Order $order, User $user, int $discountAmount, string $reason): array
     {
@@ -143,7 +154,7 @@ final class SensitiveOrderActionService
             $lockedOrder->recalculate();
             $lockedOrder->save();
 
-            $this->logger->record(
+            $activity = $this->logger->record(
                 user: $user,
                 action: 'discount',
                 subject: $lockedOrder,
@@ -165,6 +176,7 @@ final class SensitiveOrderActionService
 
             return [
                 'order' => $lockedOrder->load(['items', 'openedBy']),
+                'activity' => $activity,
             ];
         });
     }

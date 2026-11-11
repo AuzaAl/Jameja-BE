@@ -14,7 +14,7 @@ Pasangan repo: `Jameja-Fe` (Next.js). Dokumen stack: `STACK.md` di repo induk.
 | Realtime | Reverb (WebSocket) |
 | Queue UI | Horizon (Linux/Docker saja — butuh `pcntl`/`posix`) |
 | RBAC + audit | Spatie Permission 8 + Activitylog 5 |
-| API docs | Scramble (`/docs/api`, JSON di `/docs/api.json`) |
+| API docs | Swagger UI + Scramble OpenAPI (`/docs/api`, JSON di `/docs/api.json`) + panduan FE di [docs/api.md](docs/api.md) |
 | Observability | Pulse (`/pulse`), JSON logs + `X-Request-ID`, Telescope (`/telescope`, dev saja) |
 | Quality | Pest 4 + Pint + Larastan (PHPStan level 6) |
 
@@ -55,10 +55,23 @@ Env auth yang relevan (sudah ada di `.env.example`):
 
 ```env
 FRONTEND_URL=http://localhost:3000
+CORS_ALLOWED_ORIGINS=
+CORS_ALLOW_CREDENTIALS=true
+CORS_EXPOSED_HEADERS=Idempotent-Replayed,X-Request-ID,Retry-After
 AUTH_PIN_MAX_ATTEMPTS=5
 AUTH_PIN_LOCK_MINUTES=5
 AUTH_SESSION_LOCK_MINUTES=15
+API_VERSION=1.0.0
+SCRAMBLE_ENABLED=false
 ```
+
+`CORS_ALLOWED_ORIGINS` menerima origin tambahan dipisah koma (FRONTEND_URL selalu
+diizinkan). `SCRAMBLE_ENABLED=false` adalah default aman; ubah ke `true` hanya jika
+`/docs/api` boleh diakses di luar local.
+
+Dokumentasi API (Swagger UI) selalu terbuka saat `APP_ENV=local`. Di staging/produksi,
+`/docs/api` hanya terbuka bila `SCRAMBLE_ENABLED=true`; defaultnya tertutup.
+Spesifikasi OpenAPI tetap dihasilkan Scramble dan dapat diunduh lewat `/docs/api.json`.
 
 ## Data contoh (development & testing)
 
@@ -84,6 +97,90 @@ Kasir/waiter memakai PIN demo: `1234`.
 | `baru.pusat@jameja.test` | kasir | JaMeja Demo Pusat | wajib ganti password |
 
 `php artisan db:seed` aman dijalankan berulang (idempotent).
+
+## Panduan Integrasi Frontend (Jameja-Fe)
+
+Bagian ini dirancang agar developer frontend (`Jameja-Fe` / Next.js) dapat langsung menghubungkan aplikasi ke backend dengan cepat dan tanpa kebingungan. Panduan teknis lengkap per-endpoint dapat dibaca di **[docs/api.md](docs/api.md)**.
+
+### 1. Ringkasan Koneksi & URL
+* **Base API URL:** `http://localhost:8000/api`
+* **Health Check:** `GET http://localhost:8000/api/health`
+* **Dokumentasi Interaktif (Swagger UI):** `http://localhost:8000/docs/api` (aktif saat `APP_ENV=local`)
+* **OpenAPI Schema (JSON):** `http://localhost:8000/docs/api.json`
+* **WebSocket / Realtime (Reverb):** `ws://localhost:8080` (App Key: `jameja-local-key-0123456789abcdef`)
+
+### 2. Konfigurasi Environment di Frontend (`.env.local`)
+Tambahkan variabel berikut pada project frontend Next.js:
+```env
+NEXT_PUBLIC_API_URL=http://localhost:8000/api
+NEXT_PUBLIC_REVERB_APP_KEY=jameja-local-key-0123456789abcdef
+NEXT_PUBLIC_REVERB_HOST=localhost
+NEXT_PUBLIC_REVERB_PORT=8080
+NEXT_PUBLIC_REVERB_SCHEME=ws
+```
+> **Catatan CORS:** Backend secara default mengizinkan origin `http://localhost:3000`. Jika frontend berjalan di port/host lain, tambahkan origin tersebut pada file `.env` backend di `FRONTEND_URL` atau `CORS_ALLOWED_ORIGINS` (contoh: `CORS_ALLOWED_ORIGINS=http://localhost:3001,http://127.0.0.1:3000`).
+
+### 3. Autentikasi (Laravel Sanctum Bearer Token)
+Backend menggunakan **Laravel Sanctum** (bukan Laravel Passport).
+
+1. **Login Staff:** Panggil endpoint `POST /api/auth/login` (email + password) atau `POST /api/auth/login-pin` (email + PIN demo `1234`).
+2. **Simpan Token:** Token plain-text dikembalikan pada property `data.token`. Simpan token ini di frontend (mis. cookies atau client storage).
+3. **Kirim Header pada Request Terautentikasi:**
+   ```http
+   Authorization: Bearer <token>
+   Accept: application/json
+   ```
+
+### 4. Format Respons JSON Seragam
+Frontend tidak akan pernah menerima respon berupa halaman HTML saat terjadi error. Semua respons API mengikuti amplop standar:
+
+* **Respons Sukses (HTTP 200/201):**
+  ```json
+  {
+    "success": true,
+    "message": "Operasi berhasil.",
+    "data": { ... },
+    "meta": { "current_page": 1, "last_page": 1, "per_page": 25, "total": 10 }
+  }
+  ```
+* **Respons Error (HTTP 4xx / 5xx):**
+  ```json
+  {
+    "success": false,
+    "message": "Pesan error untuk user.",
+    "data": null,
+    "errors": { "field_name": ["Detail pesan validasi."] },
+    "code": "error_code_spesifik"
+  }
+  ```
+
+### 5. Header & Aturan Wajib untuk Frontend
+* **`Accept: application/json`:** Wajib dikirim di seluruh request agar Laravel selalu merespons JSON envelope.
+* **`Idempotency-Key: <UUID>`:** Wajib dikirim berupa UUID acak unik pada transaksi penting agar tidak terjadi eksekusi dobel bila user menekan tombol submit berkali-kali:
+  * `POST /api/orders` (buat order baru)
+  * `POST /api/orders/{order}/items` (tambah item)
+  * `POST /api/qr/{token}/orders` & `/items` (QR customer)
+  * `POST /api/orders/{order}/payments/*` (pembayaran QRIS & manual)
+  * `POST/DELETE /api/orders/{order}/bill-splits`
+* **Handling Status HTTP Penting di FE:**
+  * `401 Unauthorized`: Token habis / tidak valid → Arahkan ke halaman login.
+  * `423 Locked (`code: session_locked`)`: Sesi kasir/waiter terkunci setelah 15 menit tanpa aktivitas → Tampilkan popup/modal PIN unlock untuk memanggil `POST /api/auth/unlock`.
+  * `422 Unprocessable Content`: Validasi form gagal → Tampilkan pesan dari properti `errors` ke form UI.
+  * `403 Forbidden`: Role/permission/outlet tidak sesuai.
+  * `409 Conflict`: Konflik state bisnis (contoh: meja sudah terisi atau kategori menu masih memiliki item).
+
+### 6. Alur Khusus Setelah Login (Multi-Outlet & Password)
+* **Staff Outlet (Kasir, Waiter, Kitchen, Bar):** Langsung otomatis terikat ke outlet penugasannya (`current_outlet`).
+* **Admin Pusat (`admin@jameja.test`):** Menerima `requires_outlet_selection: true`. Frontend harus memunculkan pemilih outlet dan mengirim `PUT /api/auth/outlet` dengan body `{ "outlet_id": <id> }` sebelum mengakses endpoint bisnis.
+* **Wajib Ganti Password:** Jika login mengembalikan `must_change_password: true`, arahkan user ke form ganti password (`POST /api/auth/change-password`).
+
+### 7. Akun Demo Cepat untuk Uji Coba FE
+Jalankan `php artisan migrate:fresh --seed` (atau `.\scripts\docker-dev.ps1 fresh`), lalu login dengan:
+* **Admin (Super Admin):** `admin@jameja.test` | Password: `password` (wajib pilih outlet setelah login)
+* **Kasir:** `kasir.pusat@jameja.test` | Password: `password` | PIN: `1234`
+* **Waiter:** `waiter.pusat@jameja.test` | Password: `password` | PIN: `1234`
+* **Kitchen (KDS Dapur):** `kitchen.pusat@jameja.test` | Password: `password`
+* **Bar (KDS Bar):** `bar.pusat@jameja.test` | Password: `password`
 
 ## Auth & security
 
@@ -359,6 +456,8 @@ diedit atau dihapus. POST pembuatan order dan tambah item wajib mengirim header
 
 | Method | Endpoint | Permission | Keterangan |
 |---|---|---|---|
+| GET | `/api/orders` | `orders.view` / KDS view | Snapshot daftar order (filter status, pembayaran, station, meja, pencarian) |
+| GET | `/api/orders/{order}` | `orders.view` / KDS view | Detail order beserta item |
 | POST | `/api/orders` | `orders.create` | Buat order staff (kasir/waiter) beserta item |
 | POST | `/api/orders/{order}/items` | `orders.edit` | Tambah item ke bill yang sama |
 | PATCH | `/api/orders/{order}/status` | `orders.edit` / KDS station | Ubah status operasional order |
@@ -372,6 +471,12 @@ gateway yang tervalidasi. `cancelled` dibuat lewat endpoint pembatalan.
 Perpindahan yang melompat/mundur ditolak (`409`). KDS dapur/bar hanya dapat mengubah
 order yang memiliki item untuk station-nya, dan hanya sampai `preparing`/`ready`.
 Menambah item ke order `served` akan mengembalikan order ke `new` agar masuk KDS lagi.
+
+`GET /api/orders` menyediakan snapshot awal untuk POS/KDS (mis. `?active=true` atau
+`?station=kitchen`), lalu perubahan lanjutan diterima lewat event realtime. User KDS
+hanya melihat order yang memiliki item station-nya dan item yang dikembalikan juga
+difilter ke station tersebut. Detail query dan contoh respons ada di
+[docs/api.md](docs/api.md).
 
 Menu dengan `is_available=false` ditolak (`422`) saat create/tambah item. Status meja
 ikut disinkronkan: `ordering` saat order dibuat, `processing` saat preparing, `ready`
@@ -596,7 +701,7 @@ CI: `.github/workflows/backend-ci.yml` (Pint → Larastan → Pest).
 
 - Envelope seragam via `App\Support\ApiResponse`:
   `{success, message, data, errors?, meta?}`. Error API selalu JSON, tidak pernah HTML.
-- Rate limit: `throttle:api` (default), `throttle:qr` (30/mnt/IP, endpoint QR publik),
+- Rate limit: `throttle:api` (120/mnt per user/IP), `throttle:qr` (30/mnt/IP, endpoint QR publik),
   `throttle:login` (10/mnt + 30/jam), `throttle:pin-login` (5/mnt per email+IP),
   `throttle:password-reset` (5/mnt), `throttle:unlock` (10/mnt).
 - Idempotency: header `Idempotency-Key` wajib pada POST pembuatan order/tambah item;

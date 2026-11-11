@@ -67,7 +67,8 @@ it('allows admin to void an order item with audit logging and recalculation ([05
         ->assertJsonPath('success', true)
         ->assertJsonPath('data.voided', true)
         ->assertJsonPath('data.order.subtotal', 30_000)
-        ->assertJsonPath('data.voided_item.id', $this->item1->id);
+        ->assertJsonPath('data.voided_item.id', $this->item1->id)
+        ->assertJsonPath('data.audit_log_id', fn ($id) => is_int($id));
 
     expect($this->item1->fresh()->voided_at)->not->toBeNull()
         ->and($this->item1->fresh()->voided_by)->toBe($this->admin->id)
@@ -75,6 +76,7 @@ it('allows admin to void an order item with audit logging and recalculation ([05
 
     $activity = Activity::query()->where('log_name', 'sensitive_action')->latest('id')->first();
     expect($activity)->not->toBeNull()
+        ->and($response->json('data.audit_log_id'))->toBe($activity->id)
         ->and($activity->description)->toContain('void item')
         ->and($activity->causer_id)->toBe($this->admin->id);
 });
@@ -111,14 +113,39 @@ it('allows kasir or admin to apply a valid discount to an order ([05.17])', func
         ->assertJsonPath('success', true)
         ->assertJsonPath('data.discount_applied', true)
         ->assertJsonPath('data.order.discount_amount', 10_000)
-        ->assertJsonPath('data.order.total_amount', 50_000);
+        ->assertJsonPath('data.order.total_amount', 50_000)
+        ->assertJsonPath('data.audit_log_id', fn ($id) => is_int($id));
 
     expect($this->order->fresh()->discount_amount)->toBe(10_000)
         ->and($this->order->fresh()->total_amount)->toBe(50_000);
 
     $activity = Activity::query()->where('log_name', 'sensitive_action')->latest('id')->first();
     expect($activity)->not->toBeNull()
+        ->and($response->json('data.audit_log_id'))->toBe($activity->id)
         ->and($activity->description)->toContain('diskon');
+});
+
+it('rejects void by item_name when more than one active item matches ([05.17])', function () {
+    $duplicate = OrderItem::factory()->create([
+        'order_id' => $this->order->id,
+        'menu_name' => 'Nasi Goreng',
+        'unit_price' => 30_000,
+        'quantity' => 1,
+        'line_total' => 30_000,
+        'station' => Station::Kitchen,
+    ]);
+
+    withBearerToken($this, $this->adminToken)
+        ->postJson('/api/actions/void', [
+            'order_id' => $this->order->id,
+            'item_name' => 'Nasi Goreng',
+            'reason' => 'Salah input',
+        ])
+        ->assertStatus(422)
+        ->assertJsonValidationErrors('item_id');
+
+    expect($this->item1->fresh()->voided_at)->toBeNull()
+        ->and($duplicate->fresh()->voided_at)->toBeNull();
 });
 
 it('rejects discount exceeding order subtotal ([05.17])', function () {

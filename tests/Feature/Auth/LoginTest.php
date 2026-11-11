@@ -28,7 +28,8 @@ it('logs in staff with email and password and returns roles', function () {
         ->assertJsonPath('data.user.email', $user->email)
         ->assertJsonPath('data.user.roles', [Role::Admin->value])
         ->assertJsonPath('data.requires_outlet_selection', true)
-        ->assertJsonPath('data.current_outlet', null);
+        ->assertJsonPath('data.current_outlet', null)
+        ->assertJsonPath('data.must_change_password', false);
 
     expect($response->json('data.token'))->toBeString()->not->toBeEmpty();
 

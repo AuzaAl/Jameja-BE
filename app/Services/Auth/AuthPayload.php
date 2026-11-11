@@ -43,6 +43,7 @@ final class AuthPayload
             'user' => new UserResource($user),
             'current_outlet' => $assignedOutlet !== null ? new OutletResource($assignedOutlet) : null,
             'requires_outlet_selection' => $assignedOutlet === null,
+            'must_change_password' => $user->must_change_password,
         ];
     }
 }

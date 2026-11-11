@@ -1,5 +1,22 @@
 <?php
 
+$configuredOrigins = array_values(array_filter(array_map(
+    'trim',
+    explode(',', (string) env('CORS_ALLOWED_ORIGINS', env('CORS_ALLOWED_ORIGIN', ''))),
+)));
+
+$localOrigins = env('APP_ENV', 'production') !== 'production'
+    ? ['http://localhost:3000', 'http://127.0.0.1:3000']
+    : [];
+
+$exposedHeaders = array_values(array_filter(array_map(
+    'trim',
+    explode(',', (string) env(
+        'CORS_EXPOSED_HEADERS',
+        env('CORS_EXPOSE_HEADERS', 'Idempotent-Replayed,X-Request-ID,Retry-After'),
+    )),
+)));
+
 return [
 
     /*
@@ -24,12 +41,9 @@ return [
     'allowed_methods' => ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
 
     'allowed_origins' => array_values(array_unique(array_filter(array_merge(
-        [
-            env('FRONTEND_URL', 'http://localhost:3000'),
-        ],
-        env('APP_ENV', 'production') !== 'production'
-            ? ['http://localhost:3000', 'http://127.0.0.1:3000']
-            : []
+        [env('FRONTEND_URL', 'http://localhost:3000')],
+        $configuredOrigins,
+        $localOrigins,
     )))),
 
     'allowed_origins_patterns' => [],
@@ -46,14 +60,13 @@ return [
         'X-Request-ID',
     ],
 
-    'exposed_headers' => [
-        'Idempotent-Replayed',
-        'X-Request-ID',
-        'Retry-After',
-    ],
+    'exposed_headers' => $exposedHeaders,
 
     'max_age' => 3600,
 
-    'supports_credentials' => true,
+    'supports_credentials' => filter_var(
+        env('CORS_ALLOW_CREDENTIALS', true),
+        FILTER_VALIDATE_BOOLEAN,
+    ),
 
 ];

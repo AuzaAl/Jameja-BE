@@ -260,3 +260,40 @@ it('allows only admin to access audit log endpoint ([05.17])', function () {
         ->assertOk()
         ->assertJsonStructure(['data']);
 });
+
+it('scopes sensitive audit logs to the active outlet and supports action_type filter', function () {
+    $outlet = Outlet::factory()->create();
+    $otherOutlet = Outlet::factory()->create();
+
+    $admin = User::factory()->create();
+    $admin->assignRole(RoleEnum::Admin->value);
+    $adminToken = $admin->createToken('test')->plainTextToken;
+
+    activity('sensitive_action')
+        ->causedBy($admin)
+        ->withProperties(['outlet_id' => $outlet->id, 'action_type' => 'void'])
+        ->log('Void di outlet aktif');
+
+    activity('sensitive_action')
+        ->causedBy($admin)
+        ->withProperties(['outlet_id' => $otherOutlet->id, 'action_type' => 'discount'])
+        ->log('Diskon di outlet lain');
+
+    withStaffToken($this, $adminToken)
+        ->putJson('/api/auth/outlet', ['outlet_id' => $outlet->id]);
+
+    $response = withStaffToken($this, $adminToken)
+        ->getJson('/api/audit/sensitive-actions?per_page=10');
+
+    $response->assertOk()
+        ->assertJsonCount(1, 'data')
+        ->assertJsonPath('data.0.action_type', 'void')
+        ->assertJsonPath('data.0.properties.outlet_id', $outlet->id)
+        ->assertJsonPath('meta.per_page', 10)
+        ->assertJsonPath('meta.total', 1);
+
+    withStaffToken($this, $adminToken)
+        ->getJson('/api/audit/sensitive-actions?action_type=discount')
+        ->assertOk()
+        ->assertJsonCount(0, 'data');
+});

@@ -47,6 +47,10 @@ return Application::configure(basePath: dirname(__DIR__))
         // Sanctum SPA: stateful (cookie) auth for first-party Next.js frontend.
         $middleware->statefulApi();
 
+        // Global baseline throttle for every API route; route-specific limiters
+        // (login, qr, webhook) still apply on top.
+        $middleware->throttleApi();
+
         // Echo/Reverb auth can use Bearer tokens without CSRF mismatch.
         $middleware->validateCsrfTokens(except: ['broadcasting/*']);
     })

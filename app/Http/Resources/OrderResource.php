@@ -20,6 +20,16 @@ class OrderResource extends JsonResource
             'id' => $this->id,
             'outlet_id' => $this->outlet_id,
             'dining_table_id' => $this->dining_table_id,
+            'dining_table' => $this->whenLoaded(
+                'diningTable',
+                fn () => $this->diningTable === null ? null : [
+                    'id' => $this->diningTable->id,
+                    'code' => $this->diningTable->code,
+                    'name' => $this->diningTable->name,
+                    'status' => $this->diningTable->status->value,
+                    'status_label' => $this->diningTable->status->label(),
+                ],
+            ),
             'table_group_id' => $this->table_group_id,
             'table_group' => new TableGroupResource($this->whenLoaded('tableGroup')),
             'code' => $this->code,

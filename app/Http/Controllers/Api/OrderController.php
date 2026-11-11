@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Enums\OrderStatus;
+use App\Enums\PaymentStatus;
 use App\Enums\Permission;
 use App\Enums\Station;
 use App\Http\Resources\OrderResource;
@@ -15,10 +16,166 @@ use App\Support\ApiResponse;
 use App\Support\OutletContext;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 class OrderController
 {
+    public function index(Request $request, OutletContext $outletContext): JsonResponse
+    {
+        $outletId = $outletContext->id($request);
+
+        if ($outletId === null) {
+            return ApiResponse::conflict('Pilih outlet terlebih dahulu untuk melanjutkan.');
+        }
+
+        /** @var User $user */
+        $user = $request->user();
+
+        if (! $this->canViewOrders($user)) {
+            return ApiResponse::forbidden('Anda tidak memiliki hak akses untuk melihat pesanan.');
+        }
+
+        $validated = $request->validate([
+            'status' => ['sometimes', Rule::enum(OrderStatus::class)],
+            'payment_status' => ['sometimes', Rule::enum(PaymentStatus::class)],
+            'station' => ['sometimes', Rule::enum(Station::class)],
+            'dining_table_id' => ['sometimes', 'integer', 'min:1'],
+            'active' => ['sometimes', 'boolean'],
+            'search' => ['sometimes', 'string', 'max:100'],
+            'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
+        ]);
+
+        $kdsOnly = ! $user->can(Permission::OrdersView->value);
+        $station = $this->resolveStation($validated['station'] ?? null, $user, $kdsOnly);
+        $itemStation = $kdsOnly ? $station : null;
+
+        $orders = Order::query()
+            ->where('outlet_id', $outletId)
+            ->with(['diningTable', 'openedBy'])
+            ->with(['items' => function ($query) use ($itemStation): void {
+                $query->when(
+                    $itemStation !== null,
+                    fn ($itemQuery) => $itemQuery->where('station', $itemStation->value)->whereNull('voided_at'),
+                )->orderBy('id');
+            }])
+            ->when(
+                isset($validated['status']),
+                fn ($query) => $query->where('status', $validated['status']),
+            )
+            ->when(
+                isset($validated['payment_status']),
+                fn ($query) => $query->where('payment_status', $validated['payment_status']),
+            )
+            ->when(
+                $request->boolean('active')
+                    || ($kdsOnly && ! isset($validated['status']) && ! $request->has('active')),
+                fn ($query) => $query->whereIn('status', OrderStatus::activeValues()),
+            )
+            ->when(
+                $station !== null,
+                fn ($query) => $query->whereHas(
+                    'items',
+                    fn ($itemQuery) => $itemQuery
+                        ->where('station', $station->value)
+                        ->whereNull('voided_at'),
+                ),
+            )
+            ->when(
+                isset($validated['dining_table_id']),
+                fn ($query) => $query->where('dining_table_id', (int) $validated['dining_table_id']),
+            )
+            ->when(
+                isset($validated['search']),
+                function ($query) use ($validated): void {
+                    $search = '%'.$validated['search'].'%';
+
+                    $query->where(function ($query) use ($search): void {
+                        $query->whereLike('code', $search, caseSensitive: false)
+                            ->orWhereHas('diningTable', function ($tableQuery) use ($search): void {
+                                $tableQuery->whereLike('code', $search, caseSensitive: false)
+                                    ->orWhereLike('name', $search, caseSensitive: false);
+                            });
+                    });
+                },
+            )
+            ->latest('id')
+            ->paginate((int) ($validated['per_page'] ?? 25));
+
+        return ApiResponse::success(
+            OrderResource::collection($orders->getCollection()),
+            'Daftar pesanan.',
+            200,
+            $this->paginationMeta($orders),
+        );
+    }
+
+    public function show(
+        Request $request,
+        Order $order,
+        OutletContext $outletContext,
+    ): JsonResponse {
+        $outletId = $outletContext->id($request);
+
+        if ($outletId === null) {
+            return ApiResponse::conflict('Pilih outlet terlebih dahulu untuk melanjutkan.');
+        }
+
+        if ((int) $order->outlet_id !== $outletId) {
+            return ApiResponse::notFound('Pesanan tidak ditemukan pada outlet aktif.');
+        }
+
+        /** @var User $user */
+        $user = $request->user();
+
+        if (! $this->canViewOrders($user)) {
+            return ApiResponse::forbidden('Anda tidak memiliki hak akses untuk melihat pesanan.');
+        }
+
+        $validated = $request->validate([
+            'station' => ['sometimes', Rule::enum(Station::class)],
+        ]);
+
+        $kdsOnly = ! $user->can(Permission::OrdersView->value);
+        $station = $this->resolveStation($validated['station'] ?? null, $user, $kdsOnly);
+        $visibleStations = $kdsOnly
+            ? ($station !== null ? [$station] : $this->kdsStations($user))
+            : [];
+
+        if ($kdsOnly) {
+            $stationValues = array_map(fn (Station $item): string => $item->value, $visibleStations);
+
+            $hasVisibleItems = $order->items()
+                ->whereIn('station', $stationValues)
+                ->whereNull('voided_at')
+                ->exists();
+
+            if (! $hasVisibleItems) {
+                return ApiResponse::forbidden('Pesanan ini tidak memiliki item untuk station Anda.');
+            }
+        }
+
+        $order->load([
+            'diningTable',
+            'openedBy',
+            'closedBy',
+            'items' => function ($query) use ($kdsOnly, $visibleStations): void {
+                $query->when(
+                    $kdsOnly,
+                    fn ($itemQuery) => $itemQuery
+                        ->whereIn('station', array_map(fn (Station $item): string => $item->value, $visibleStations))
+                        ->whereNull('voided_at'),
+                )->orderBy('id');
+            },
+        ]);
+
+        return ApiResponse::success(
+            new OrderResource($order),
+            'Detail pesanan.',
+        );
+    }
+
     public function store(
         Request $request,
         OutletContext $outletContext,
@@ -161,6 +318,70 @@ class OrderController
             'order' => new OrderResource($result['order']),
             'audit_log_id' => $result['activity_id'],
         ], 'Pesanan berhasil dibatalkan.');
+    }
+
+    private function canViewOrders(User $user): bool
+    {
+        return $user->can(Permission::OrdersView->value) || $this->kdsStations($user) !== [];
+    }
+
+    /**
+     * @return array<int, Station>
+     */
+    private function kdsStations(User $user): array
+    {
+        $stations = [];
+
+        if ($user->can(Permission::KdsKitchenView->value)) {
+            $stations[] = Station::Kitchen;
+        }
+
+        if ($user->can(Permission::KdsBarView->value)) {
+            $stations[] = Station::Bar;
+        }
+
+        return $stations;
+    }
+
+    private function resolveStation(?string $station, User $user, bool $kdsOnly): ?Station
+    {
+        $requested = $station !== null ? Station::from($station) : null;
+
+        if (! $kdsOnly) {
+            return $requested;
+        }
+
+        $allowed = $this->kdsStations($user);
+
+        if ($requested !== null) {
+            if (! in_array($requested, $allowed, true)) {
+                abort(403, 'Anda tidak memiliki akses ke station ini.');
+            }
+
+            return $requested;
+        }
+
+        if (count($allowed) === 1) {
+            return $allowed[0];
+        }
+
+        throw ValidationException::withMessages([
+            'station' => 'Pilih station yang ingin ditampilkan.',
+        ]);
+    }
+
+    /**
+     * @param  LengthAwarePaginator<int, Order>  $paginator
+     * @return array<string, int>
+     */
+    private function paginationMeta(LengthAwarePaginator $paginator): array
+    {
+        return [
+            'current_page' => $paginator->currentPage(),
+            'last_page' => $paginator->lastPage(),
+            'per_page' => $paginator->perPage(),
+            'total' => $paginator->total(),
+        ];
     }
 
     private function canUpdateStatus(User $user, Order $order, OrderStatus $target): bool

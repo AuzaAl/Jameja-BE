@@ -153,6 +153,8 @@ Route::middleware(['auth:sanctum', 'session.unlocked', 'password.changed'])->gro
             ->middleware('can:orders.create');
 
         // Order lifecycle ([08.1]-[08.9])
+        Route::get('/orders', [OrderController::class, 'index']);
+        Route::get('/orders/{order}', [OrderController::class, 'show']);
         Route::post('/orders', [OrderController::class, 'store'])
             ->middleware(['can:orders.create', 'idempotency:required']);
         Route::post('/orders/{order}/items', [OrderController::class, 'addItems'])

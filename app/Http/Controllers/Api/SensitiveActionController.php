@@ -5,8 +5,8 @@ namespace App\Http\Controllers\Api;
 use App\Enums\Permission;
 use App\Http\Resources\OrderItemResource;
 use App\Http\Resources\OrderResource;
+use App\Http\Resources\SensitiveActionResource;
 use App\Models\Order;
-use App\Models\OrderItem;
 use App\Services\Orders\SensitiveOrderActionService;
 use App\Support\ApiResponse;
 use App\Support\OutletContext;
@@ -58,18 +58,11 @@ class SensitiveActionController
             reason: $validated['reason'],
         );
 
-        $activity = Activity::query()
-            ->where('log_name', 'sensitive_action')
-            ->where('subject_type', OrderItem::class)
-            ->where('subject_id', $result['item']->id)
-            ->latest('id')
-            ->first();
-
         return ApiResponse::success([
             'voided' => true,
             'order' => new OrderResource($result['order']),
             'voided_item' => new OrderItemResource($result['item']),
-            'audit_log_id' => $activity?->getKey(),
+            'audit_log_id' => $result['activity']->getKey(),
         ], 'Item berhasil di-void dan dicatat ke audit log.');
     }
 
@@ -113,18 +106,11 @@ class SensitiveActionController
             reason: $validated['reason'],
         );
 
-        $activity = Activity::query()
-            ->where('log_name', 'sensitive_action')
-            ->where('subject_type', Order::class)
-            ->where('subject_id', $order->id)
-            ->latest('id')
-            ->first();
-
         return ApiResponse::success([
             'discount_applied' => true,
             'order' => new OrderResource($result['order']),
             'discount_amount' => $validated['discount_amount'],
-            'audit_log_id' => $activity?->getKey(),
+            'audit_log_id' => $result['activity']->getKey(),
         ], 'Diskon berhasil diberikan dan dicatat ke audit log.');
     }
 
@@ -132,7 +118,7 @@ class SensitiveActionController
      * Lihat riwayat log aksi sensitif ([05.17]).
      * Hanya role dengan permission 'audit.view' (Admin) yang dapat mengakses.
      */
-    public function auditLog(Request $request): JsonResponse
+    public function auditLog(Request $request, OutletContext $outletContext): JsonResponse
     {
         $user = $request->user();
 
@@ -144,12 +130,39 @@ class SensitiveActionController
             return ApiResponse::forbidden('Anda tidak memiliki hak akses untuk melihat audit log.');
         }
 
+        $outletId = $outletContext->id($request);
+
+        if ($outletId === null) {
+            return ApiResponse::conflict('Pilih outlet terlebih dahulu untuk melanjutkan.');
+        }
+
+        $validated = $request->validate([
+            'action_type' => ['sometimes', 'string', 'max:50'],
+            'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
+            'page' => ['sometimes', 'integer', 'min:1'],
+        ]);
+
         $logs = Activity::query()
             ->where('log_name', 'sensitive_action')
+            ->whereJsonContains('properties', ['outlet_id' => $outletId])
+            ->when(
+                isset($validated['action_type']),
+                fn ($query) => $query->whereJsonContains('properties', ['action_type' => $validated['action_type']]),
+            )
+            ->with('causer')
             ->latest('id')
-            ->take(50)
-            ->get();
+            ->paginate((int) ($validated['per_page'] ?? 50));
 
-        return ApiResponse::success($logs, 'Daftar log aksi sensitif.');
+        return ApiResponse::success(
+            SensitiveActionResource::collection($logs->getCollection()),
+            'Daftar log aksi sensitif.',
+            200,
+            [
+                'current_page' => $logs->currentPage(),
+                'last_page' => $logs->lastPage(),
+                'per_page' => $logs->perPage(),
+                'total' => $logs->total(),
+            ],
+        );
     }
 }
