@@ -25,6 +25,8 @@ class OrderItemResource extends JsonResource
             'line_total' => $this->line_total,
             'station' => $this->station->value,
             'station_label' => $this->station->label(),
+            'status' => $this->status->value,
+            'status_label' => $this->status->label(),
             'notes' => $this->notes,
             'voided_at' => $this->voided_at?->toIso8601String(),
             'voided_by' => $this->voided_by,

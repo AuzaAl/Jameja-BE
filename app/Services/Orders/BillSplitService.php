@@ -32,6 +32,7 @@ final class BillSplitService
 
             /** @var Collection<int, OrderItem> $orderItems */
             $orderItems = $lockedOrder->items()
+                ->whereNull('voided_at')
                 ->lockForUpdate()
                 ->get()
                 ->keyBy('id');
@@ -57,7 +58,7 @@ final class BillSplitService
 
                     if ($orderItem === null) {
                         throw ValidationException::withMessages([
-                            "splits.{$index}.items" => 'Item tidak berasal dari pesanan ini.',
+                            "splits.{$index}.items" => 'Item tidak berasal dari pesanan ini atau sudah di-void.',
                         ]);
                     }
 

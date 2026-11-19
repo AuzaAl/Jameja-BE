@@ -17,6 +17,7 @@ use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\User;
 use App\Support\OrderCode;
+use App\Support\OrderSource;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -48,6 +49,14 @@ final class OrderService
                 abort(Response::HTTP_CONFLICT, 'Meja masih memiliki sesi aktif. Gunakan endpoint tambah item.');
             }
 
+            if ($lockedTable->table_group_id !== null
+                && Order::query()
+                    ->where('table_group_id', $lockedTable->table_group_id)
+                    ->whereIn('status', OrderStatus::activeValues())
+                    ->exists()) {
+                abort(Response::HTTP_CONFLICT, 'Grup meja ini sudah memiliki sesi aktif. Gunakan sesi grup tersebut.');
+            }
+
             if ($lockedTable->status !== DiningTableStatus::Available) {
                 abort(Response::HTTP_CONFLICT, sprintf(
                     'Meja tidak dapat dibuka karena berstatus %s.',
@@ -63,6 +72,7 @@ final class OrderService
                 'table_group_id' => $lockedTable->table_group_id,
                 'opened_by' => $openedBy?->getKey(),
                 'opened_via' => $openedVia,
+                'source' => OrderSource::resolve($openedBy, $openedVia),
                 'code' => OrderCode::generate(),
                 'status' => OrderStatus::New,
                 'payment_status' => PaymentStatus::Unpaid,
@@ -159,13 +169,18 @@ final class OrderService
             $orderStatusChanged = false;
             $tableStatusChanged = false;
 
-            if ($lockedOrder->status === OrderStatus::Served) {
+            if (in_array($lockedOrder->status, [OrderStatus::Ready, OrderStatus::Served], true)) {
                 $lockedOrder->forceFill(['status' => OrderStatus::New])->save();
                 $orderStatusChanged = true;
             }
 
             if ($lockedOrder->status === OrderStatus::New
-                && in_array($lockedTable->status, [DiningTableStatus::Occupied, DiningTableStatus::Payment], true)) {
+                && in_array($lockedTable->status, [
+                    DiningTableStatus::Occupied,
+                    DiningTableStatus::Processing,
+                    DiningTableStatus::Ready,
+                    DiningTableStatus::Payment,
+                ], true)) {
                 $tableStatusChanged = true;
                 $lockedTable->update(['status' => DiningTableStatus::Ordering]);
             }
@@ -295,7 +310,7 @@ final class OrderService
 
     private function recalculate(Order $order): void
     {
-        $order->subtotal = (int) $order->items()->sum('line_total');
+        $order->subtotal = (int) $order->items()->whereNull('voided_at')->sum('line_total');
         $order->recalculate();
         $order->save();
     }

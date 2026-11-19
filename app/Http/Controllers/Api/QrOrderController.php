@@ -2,18 +2,22 @@
 
 namespace App\Http\Controllers\Api;
 
-use App\Http\Resources\OrderResource;
-use App\Models\DiningTable;
+use App\Http\Resources\QrOrderResource;
 use App\Services\Orders\OrderService;
+use App\Services\Qr\QrContext;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 class QrOrderController
 {
-    public function store(string $token, Request $request, OrderService $orders): JsonResponse
-    {
-        $table = $this->findTable($token);
+    public function store(
+        string $token,
+        Request $request,
+        OrderService $orders,
+        QrContext $context,
+    ): JsonResponse {
+        $table = $context->findTable($token);
 
         if ($table === null) {
             return ApiResponse::notFound('QR meja tidak ditemukan.');
@@ -23,7 +27,7 @@ class QrOrderController
             return ApiResponse::conflict('Meja sedang tidak aktif.');
         }
 
-        $activeSession = $table->activeOrder()->first();
+        $activeSession = $context->activeOrder($table);
 
         if ($activeSession !== null) {
             return ApiResponse::error(
@@ -62,13 +66,17 @@ class QrOrderController
         );
 
         return ApiResponse::created([
-            'order' => new OrderResource($order),
+            'order' => new QrOrderResource($order),
         ], sprintf('Pesanan %s berhasil dibuat lewat QR.', $order->code));
     }
 
-    public function addItems(string $token, Request $request, OrderService $orders): JsonResponse
-    {
-        $table = $this->findTable($token);
+    public function addItems(
+        string $token,
+        Request $request,
+        OrderService $orders,
+        QrContext $context,
+    ): JsonResponse {
+        $table = $context->findTable($token);
 
         if ($table === null) {
             return ApiResponse::notFound('QR meja tidak ditemukan.');
@@ -78,7 +86,7 @@ class QrOrderController
             return ApiResponse::conflict('Meja sedang tidak aktif.');
         }
 
-        $activeSession = $table->activeOrder()->first();
+        $activeSession = $context->activeOrder($table);
 
         if ($activeSession === null) {
             return ApiResponse::conflict('Tidak ada sesi aktif pada meja ini.');
@@ -94,17 +102,7 @@ class QrOrderController
         $updatedOrder = $orders->addItems($activeSession, $validated['items']);
 
         return ApiResponse::success([
-            'order' => new OrderResource($updatedOrder),
+            'order' => new QrOrderResource($updatedOrder),
         ], 'Item pesanan berhasil ditambahkan.');
-    }
-
-    private function findTable(string $token): ?DiningTable
-    {
-        /** @var DiningTable|null $table */
-        $table = DiningTable::query()
-            ->where('qr_token', $token)
-            ->first();
-
-        return $table;
     }
 }

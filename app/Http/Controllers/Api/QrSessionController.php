@@ -3,21 +3,19 @@
 namespace App\Http\Controllers\Api;
 
 use App\Enums\DiningTableStatus;
-use App\Http\Resources\DiningTableResource;
-use App\Http\Resources\OrderResource;
-use App\Models\DiningTable;
+use App\Http\Resources\QrOrderResource;
+use App\Http\Resources\QrPaymentResource;
+use App\Http\Resources\QrTableResource;
+use App\Services\Qr\QrContext;
 use App\Services\Tables\TableSessionService;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 
 class QrSessionController
 {
-    public function store(string $token, TableSessionService $sessions): JsonResponse
+    public function show(string $token, QrContext $context): JsonResponse
     {
-        $table = DiningTable::query()
-            ->where('qr_token', $token)
-            ->with('area')
-            ->first();
+        $table = $context->findTable($token);
 
         if ($table === null) {
             return ApiResponse::notFound('QR meja tidak ditemukan.');
@@ -27,12 +25,45 @@ class QrSessionController
             return ApiResponse::conflict('Meja sedang tidak aktif.');
         }
 
-        $activeSession = $table->activeOrder()->with('openedBy')->first();
+        $session = $context->activeOrder($table);
+
+        if ($session !== null) {
+            $session->load([
+                'items' => fn ($query) => $query->whereNull('voided_at')->orderBy('id'),
+            ]);
+        }
+
+        $latestPayment = $session?->payments()->latest('id')->first();
+
+        return ApiResponse::success([
+            'table' => new QrTableResource($table),
+            'session' => $session !== null ? new QrOrderResource($session) : null,
+            'latest_payment' => $latestPayment !== null ? new QrPaymentResource($latestPayment) : null,
+        ], 'Status sesi meja.');
+    }
+
+    public function store(string $token, QrContext $context, TableSessionService $sessions): JsonResponse
+    {
+        $table = $context->findTable($token);
+
+        if ($table === null) {
+            return ApiResponse::notFound('QR meja tidak ditemukan.');
+        }
+
+        if (! $table->is_active) {
+            return ApiResponse::conflict('Meja sedang tidak aktif.');
+        }
+
+        $activeSession = $context->activeOrder($table);
 
         if ($activeSession !== null) {
+            $activeSession->load([
+                'items' => fn ($query) => $query->whereNull('voided_at')->orderBy('id'),
+            ]);
+
             return ApiResponse::success([
-                'table' => new DiningTableResource($table),
-                'session' => new OrderResource($activeSession),
+                'table' => new QrTableResource($table),
+                'session' => new QrOrderResource($activeSession),
                 'created' => false,
             ], 'Sesi meja sudah aktif.');
         }
@@ -55,11 +86,12 @@ class QrSessionController
         }
 
         $order = $sessions->open($table, null, 'qr');
+        $order->load(['items' => fn ($query) => $query->whereNull('voided_at')->orderBy('id')]);
         $table->refresh()->load('area');
 
         return ApiResponse::created([
-            'table' => new DiningTableResource($table),
-            'session' => new OrderResource($order),
+            'table' => new QrTableResource($table),
+            'session' => new QrOrderResource($order),
             'created' => true,
         ], sprintf('Sesi meja %s berhasil dibuka lewat QR.', $table->code));
     }

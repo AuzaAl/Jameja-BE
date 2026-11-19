@@ -3,14 +3,17 @@
 namespace App\Services\Orders;
 
 use App\Enums\DiningTableStatus;
+use App\Enums\OrderItemStatus;
 use App\Enums\OrderStatus;
 use App\Enums\PaymentStatus;
+use App\Enums\Station;
 use App\Enums\TableGroupStatus;
 use App\Events\OrderStatusChanged;
 use App\Events\TableStatusChanged;
 use App\Events\WaiterOrderReady;
 use App\Models\DiningTable;
 use App\Models\Order;
+use App\Models\OrderItem;
 use App\Models\TableGroup;
 use App\Models\User;
 use App\Services\Audit\SensitiveActionLogger;
@@ -29,9 +32,12 @@ final class OrderStatusService
         private readonly PaymentService $payments,
     ) {}
 
-    public function transition(Order $order, OrderStatus $target): Order
+    /**
+     * @param  array<int, Station>|null  $stations  Null berarti semua station (staff dengan orders.edit).
+     */
+    public function transition(Order $order, OrderStatus $target, ?array $stations = null): Order
     {
-        $result = DB::transaction(function () use ($order, $target): array {
+        $result = DB::transaction(function () use ($order, $target, $stations): array {
             $lockedTable = $this->lockTableForOrder($order);
 
             /** @var Order $lockedOrder */
@@ -48,17 +54,7 @@ final class OrderStatusService
                 abort(Response::HTTP_CONFLICT, 'Pesanan sudah tidak aktif.');
             }
 
-            if ($lockedOrder->status === $target) {
-                return [
-                    'order' => $lockedOrder,
-                    'previous_order_status' => $lockedOrder->status,
-                    'previous_table_status' => $lockedTable->status,
-                    'changed' => false,
-                    'table_changed' => false,
-                ];
-            }
-
-            if (! $lockedOrder->status->canTransitionTo($target)) {
+            if ($lockedOrder->status !== $target && ! $lockedOrder->status->canTransitionTo($target)) {
                 abort(Response::HTTP_CONFLICT, sprintf(
                     'Perpindahan status pesanan dari %s ke %s tidak sah.',
                     $lockedOrder->status->label(),
@@ -66,17 +62,75 @@ final class OrderStatusService
                 ));
             }
 
+            $itemTarget = match ($target) {
+                OrderStatus::Preparing => OrderItemStatus::Preparing,
+                OrderStatus::Ready => OrderItemStatus::Ready,
+                default => OrderItemStatus::Served,
+            };
+
+            $itemQuery = $lockedOrder->items()->whereNull('voided_at')->lockForUpdate();
+
+            if ($stations !== null) {
+                $itemQuery->whereIn('station', array_map(
+                    fn (Station $station): string => $station->value,
+                    $stations,
+                ));
+            }
+
+            /** @var Collection<int, OrderItem> $items */
+            $items = $itemQuery->get();
+
+            if ($stations !== null && $items->isEmpty()) {
+                abort(Response::HTTP_FORBIDDEN, 'Tidak ada item dari station Anda pada pesanan ini.');
+            }
+
+            foreach ($items as $item) {
+                if ($item->status === $itemTarget) {
+                    continue;
+                }
+
+                if ($itemTarget === OrderItemStatus::Served) {
+                    $item->forceFill(['status' => OrderItemStatus::Served])->save();
+
+                    continue;
+                }
+
+                if ($item->status->canTransitionTo($itemTarget)) {
+                    $item->forceFill(['status' => $itemTarget])->save();
+                }
+            }
+
             $previousOrderStatus = $lockedOrder->status;
             $previousTableStatus = $lockedTable->status;
+
+            $derivedStatus = $items->isEmpty() && $stations === null
+                ? $target
+                : $this->deriveOrderStatus($lockedOrder);
+
+            $nextOrderStatus = $previousOrderStatus;
+            if ($derivedStatus !== $previousOrderStatus && $previousOrderStatus->canTransitionTo($derivedStatus)) {
+                $nextOrderStatus = $derivedStatus;
+            }
+
+            if ($nextOrderStatus === $previousOrderStatus) {
+                return [
+                    'order' => $lockedOrder->fresh(),
+                    'previous_order_status' => $previousOrderStatus,
+                    'previous_table_status' => $previousTableStatus,
+                    'changed' => false,
+                    'table_changed' => false,
+                ];
+            }
+
             $targetTableStatus = $lockedOrder->payment_status === PaymentStatus::Paid
                 ? DiningTableStatus::Paid
-                : match ($target) {
+                : match ($nextOrderStatus) {
                     OrderStatus::Preparing => DiningTableStatus::Processing,
                     OrderStatus::Ready => DiningTableStatus::Ready,
                     default => DiningTableStatus::Payment,
                 };
 
-            $lockedOrder->forceFill(['status' => $target])->save();
+            $lockedOrder->forceFill(['status' => $nextOrderStatus])->save();
 
             $tableChanged = $lockedTable->status !== $targetTableStatus;
 
@@ -119,7 +173,7 @@ final class OrderStatusService
         if ($result['changed']) {
             event(new OrderStatusChanged($updatedOrder, $result['previous_order_status']));
 
-            if ($target === OrderStatus::Ready) {
+            if ($updatedOrder->status === OrderStatus::Ready) {
                 event(new WaiterOrderReady($updatedOrder));
             }
         }
@@ -137,11 +191,49 @@ final class OrderStatusService
         return $updatedOrder->load(['items', 'openedBy', 'diningTable']);
     }
 
+    private function deriveOrderStatus(Order $order): OrderStatus
+    {
+        /** @var Collection<int, OrderItem> $items */
+        $items = $order->items()->whereNull('voided_at')->get(['id', 'status']);
+
+        if ($items->isEmpty()) {
+            return $order->status;
+        }
+
+        $statuses = $items->pluck('status');
+
+        if ($statuses->every(fn (OrderItemStatus $status): bool => $status === OrderItemStatus::Served)) {
+            return OrderStatus::Served;
+        }
+
+        if ($statuses->every(fn (OrderItemStatus $status): bool => in_array($status, [OrderItemStatus::Ready, OrderItemStatus::Served], true))) {
+            return OrderStatus::Ready;
+        }
+
+        if ($statuses->contains(fn (OrderItemStatus $status): bool => in_array($status, [OrderItemStatus::Preparing, OrderItemStatus::Ready, OrderItemStatus::Served], true))) {
+            return OrderStatus::Preparing;
+        }
+
+        return OrderStatus::New;
+    }
+
     /**
      * @return array{order: Order, activity_id: int}
      */
     public function cancel(Order $order, User $cancelledBy, string $reason): array
     {
+        if (
+            $order->status->canBeCancelled()
+            && $order->payment_status !== PaymentStatus::Paid
+            && (int) $order->paid_amount === 0
+        ) {
+            $preflightConflict = $this->payments->cancelPendingForOrder($order);
+
+            if ($preflightConflict !== null) {
+                abort(Response::HTTP_CONFLICT, $preflightConflict);
+            }
+        }
+
         $conflict = null;
 
         /** @var array{order: Order, table: DiningTable, previous_order_status: OrderStatus, previous_table_status: DiningTableStatus, table_changed: bool, other_group_tables: list<array{table: DiningTable, previous: DiningTableStatus}>}|null $result */
@@ -173,9 +265,9 @@ final class OrderStatusService
                 return null;
             }
 
-            $conflict = $this->payments->cancelPendingForOrder($lockedOrder);
+            if ($lockedOrder->payments()->where('status', PaymentStatus::Pending->value)->exists()) {
+                $conflict = 'Masih ada pembayaran pending baru. Selesaikan pembayaran sebelum membatalkan pesanan.';
 
-            if ($conflict !== null) {
                 return null;
             }
 

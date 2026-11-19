@@ -71,6 +71,16 @@ class Payment extends Model
     use HasFactory;
 
     /**
+     * Respons mentah gateway tidak boleh ikut terserialisasi ke API/log.
+     *
+     * @var list<string>
+     */
+    protected $hidden = [
+        'gateway_response',
+        'refund_response',
+    ];
+
+    /**
      * @return BelongsTo<Order, $this>
      */
     public function order(): BelongsTo

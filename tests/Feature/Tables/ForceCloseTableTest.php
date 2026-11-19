@@ -14,6 +14,7 @@ use App\Models\ServiceRequest;
 use App\Models\User;
 use Database\Seeders\RoleSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
 use Spatie\Activitylog\Models\Activity;
 
 uses(RefreshDatabase::class);
@@ -34,6 +35,13 @@ beforeEach(function () {
 });
 
 it('force closes an unpaid stuck session, cancels pending payment, and records an audit trail ([11.20])', function () {
+    config([
+        'payment.default' => 'midtrans',
+        'payment.gateways.midtrans.server_key' => 'server-key',
+        'payment.gateways.midtrans.base_url' => 'https://api.sandbox.midtrans.com',
+        'payment.gateways.midtrans.timeout' => 5,
+    ]);
+
     $table = DiningTable::factory()->for($this->outlet)->create([
         'status' => DiningTableStatus::Payment,
     ]);
@@ -54,6 +62,25 @@ it('force closes an unpaid stuck session, cancels pending payment, and records a
         'provider_order_id' => $order->code.'-01',
         'amount' => 75_000,
         'status' => PaymentStatus::Pending,
+    ]);
+
+    Http::fake([
+        'api.sandbox.midtrans.com/v2/*/status' => Http::response([
+            'status_code' => '200',
+            'order_id' => $payment->provider_order_id,
+            'transaction_id' => 'midtrans-txn-force-close',
+            'gross_amount' => '75000.00',
+            'transaction_status' => 'pending',
+            'fraud_status' => 'accept',
+        ]),
+        'api.sandbox.midtrans.com/v2/*/cancel' => Http::response([
+            'status_code' => '200',
+            'order_id' => $payment->provider_order_id,
+            'transaction_id' => 'midtrans-txn-force-close',
+            'gross_amount' => '75000.00',
+            'transaction_status' => 'cancel',
+            'fraud_status' => 'accept',
+        ]),
     ]);
 
     $serviceRequest = ServiceRequest::factory()
@@ -87,7 +114,7 @@ it('force closes an unpaid stuck session, cancels pending payment, and records a
         ->and($order->closed_by)->toBe($this->kasir->id)
         ->and($order->closed_at)->not->toBeNull()
         ->and($payment->status)->toBe(PaymentStatus::Failed)
-        ->and($payment->failure_reason)->toBe('force_closed')
+        ->and($payment->failure_reason)->toBe('cancel')
         ->and($payment->failed_at)->not->toBeNull()
         ->and($serviceRequest->status)->toBe(ServiceRequestStatus::Cancelled)
         ->and($serviceRequest->handled_by)->toBe($this->kasir->id)

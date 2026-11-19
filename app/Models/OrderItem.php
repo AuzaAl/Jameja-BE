@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Enums\OrderItemStatus;
 use App\Enums\Station;
 use Database\Factories\OrderItemFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
@@ -20,6 +21,7 @@ use Illuminate\Support\Carbon;
  * @property int $quantity
  * @property int $line_total
  * @property Station $station
+ * @property OrderItemStatus $status
  * @property string|null $notes
  * @property Carbon|null $voided_at
  * @property int|null $voided_by
@@ -35,6 +37,7 @@ use Illuminate\Support\Carbon;
     'quantity',
     'line_total',
     'station',
+    'status',
     'notes',
     'voided_at',
     'voided_by',
@@ -79,6 +82,7 @@ class OrderItem extends Model
             'quantity' => 'integer',
             'line_total' => 'integer',
             'station' => Station::class,
+            'status' => OrderItemStatus::class,
             'voided_at' => 'datetime',
             'voided_by' => 'integer',
         ];

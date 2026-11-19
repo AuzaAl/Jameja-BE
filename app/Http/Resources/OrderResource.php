@@ -54,6 +54,7 @@ class OrderResource extends JsonResource
                 fn () => OrderItemResource::collection($this->items),
             ),
             'opened_via' => $this->opened_via,
+            'source' => $this->source,
             'opened_by' => $this->whenLoaded(
                 'openedBy',
                 fn () => $this->openedBy === null ? null : [

@@ -12,7 +12,9 @@ use App\Models\OperationalSetting;
 use App\Models\Order;
 use App\Models\TableGroup;
 use App\Models\User;
+use App\Services\Payments\PaymentService;
 use App\Support\OrderCode;
+use App\Support\OrderSource;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpFoundation\Response;
@@ -42,6 +44,14 @@ final class TableSessionService
                 abort(Response::HTTP_CONFLICT, 'Meja masih memiliki sesi aktif.');
             }
 
+            if ($locked->table_group_id !== null
+                && Order::query()
+                    ->where('table_group_id', $locked->table_group_id)
+                    ->whereIn('status', OrderStatus::activeValues())
+                    ->exists()) {
+                abort(Response::HTTP_CONFLICT, 'Grup meja ini sudah memiliki sesi aktif. Gunakan sesi grup tersebut.');
+            }
+
             if ($locked->status !== DiningTableStatus::Available) {
                 abort(Response::HTTP_CONFLICT, sprintf(
                     'Meja tidak dapat dibuka karena berstatus %s.',
@@ -57,6 +67,7 @@ final class TableSessionService
                 'table_group_id' => $locked->table_group_id,
                 'opened_by' => $openedBy?->getKey(),
                 'opened_via' => $openedVia,
+                'source' => OrderSource::resolve($openedBy, $openedVia),
                 'code' => OrderCode::generate(),
                 'status' => OrderStatus::New,
                 'payment_status' => PaymentStatus::Unpaid,
@@ -126,10 +137,24 @@ final class TableSessionService
 
             $previous = $locked->status;
             $otherGroupTables = [];
+            $groupId = $session->table_group_id ?? $locked->table_group_id;
 
-            if ($session !== null && $session->table_group_id !== null) {
+            if ($groupId !== null) {
+                $hasOtherActiveSession = Order::query()
+                    ->where('table_group_id', $groupId)
+                    ->whereIn('status', OrderStatus::activeValues())
+                    ->when(
+                        $session !== null,
+                        fn ($query) => $query->where('id', '!=', $session->getKey()),
+                    )
+                    ->exists();
+
+                if ($hasOtherActiveSession) {
+                    abort(Response::HTTP_CONFLICT, 'Masih ada sesi aktif pada meja lain di grup ini. Tutup sesi tersebut terlebih dahulu.');
+                }
+
                 TableGroup::query()
-                    ->whereKey($session->table_group_id)
+                    ->whereKey($groupId)
                     ->lockForUpdate()
                     ->update([
                         'status' => TableGroupStatus::Closed,
@@ -138,7 +163,7 @@ final class TableSessionService
 
                 /** @var Collection<int, DiningTable> $otherTables */
                 $otherTables = DiningTable::query()
-                    ->where('table_group_id', $session->table_group_id)
+                    ->where('table_group_id', $groupId)
                     ->where('id', '!=', $locked->id)
                     ->lockForUpdate()
                     ->get();
@@ -361,7 +386,26 @@ final class TableSessionService
      */
     public function forceClose(DiningTable $table, User $closedBy, string $reason): array
     {
-        $result = DB::transaction(function () use ($table, $closedBy, $reason): array {
+        /** @var Order|null $activeSession */
+        $activeSession = $table->activeOrder()->first();
+        $pendingPaymentsCancelled = 0;
+
+        if ($activeSession !== null && $activeSession->payment_status !== PaymentStatus::Paid) {
+            $pendingPaymentsCancelled = $activeSession->payments()
+                ->where('status', PaymentStatus::Pending->value)
+                ->count();
+
+            if ($pendingPaymentsCancelled > 0) {
+                $conflict = app(PaymentService::class)
+                    ->cancelPendingForOrder($activeSession);
+
+                if ($conflict !== null) {
+                    abort(Response::HTTP_CONFLICT, $conflict);
+                }
+            }
+        }
+
+        $result = DB::transaction(function () use ($table, $closedBy, $reason, $pendingPaymentsCancelled): array {
             $locked = $this->lockTable($table);
 
             /** @var Order|null $session */
@@ -382,14 +426,13 @@ final class TableSessionService
             } elseif ($session !== null) {
                 $outcome = 'cancelled';
 
-                $pendingPaymentsFailed = $session->payments()
+                if ($session->payments()
                     ->where('status', PaymentStatus::Pending->value)
-                    ->update([
-                        'status' => PaymentStatus::Failed->value,
-                        'failed_at' => now(),
-                        'failure_reason' => 'force_closed',
-                        'updated_at' => now(),
-                    ]);
+                    ->exists()) {
+                    abort(Response::HTTP_CONFLICT, 'Pembayaran QRIS baru sedang diproses. Ulangi tutup paksa.');
+                }
+
+                $pendingPaymentsFailed = $pendingPaymentsCancelled;
 
                 $session->forceFill([
                     'status' => OrderStatus::Cancelled,

@@ -21,6 +21,7 @@ use Spatie\Activitylog\Support\LogOptions;
  * @property int|null $table_group_id
  * @property int|null $opened_by User (kasir/waiter) yang membuka sesi meja
  * @property string $opened_via Sumber sesi: staff atau qr
+ * @property string $source Sumber order: qr, cashier, atau waiter
  * @property int|null $closed_by User yang menutup sesi meja
  * @property string $code Kode unik pesanan, e.g. ORD-20261103-0001
  * @property OrderStatus $status
@@ -48,6 +49,7 @@ use Spatie\Activitylog\Support\LogOptions;
     'table_group_id',
     'opened_by',
     'opened_via',
+    'source',
     'closed_by',
     'closed_at',
     'code',

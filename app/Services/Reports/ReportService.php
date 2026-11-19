@@ -440,6 +440,7 @@ final class ReportService
         /** @var Collection<int, OrderItem> $items */
         $items = OrderItem::query()
             ->whereIn('order_id', $settledOrderIds)
+            ->whereNull('voided_at')
             ->get(['id', 'order_id', 'menu_id', 'menu_name', 'quantity', 'line_total']);
 
         return $items;

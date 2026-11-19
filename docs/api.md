@@ -237,6 +237,7 @@ Query `GET /api/orders`:
 |---|---|---|
 | `status` | `new`, `preparing`, `ready`, `served`, `paid`, `cancelled` | Filter status order |
 | `payment_status` | `unpaid`, `pending`, `partially_paid`, `paid`, `failed`, `refunded` | Filter pembayaran |
+| `source` | `cashier`, `waiter`, `qr` | Filter sumber pemesanan |
 | `station` | `kitchen`, `bar` | Hanya order yang punya item station tersebut |
 | `dining_table_id` | integer | Filter meja |
 | `active` | boolean | `true` hanya status aktif |
@@ -334,6 +335,22 @@ dan `page`. Log selalu dibatasi ke outlet aktif.
 | GET | `/api/table-groups`, `/api/table-groups/{tableGroup}` | `tables.view` |
 | POST | `/api/table-groups`, `/api/table-groups/{tableGroup}/tables`, `/api/table-groups/{tableGroup}/dissolve` | `orders.create` |
 | DELETE | `/api/table-groups/{tableGroup}/tables/{table}` | `orders.create` |
+
+### Endpoint Publik QR Pelanggan (Tanpa Auth Staff)
+
+Diakses oleh pelanggan via scan QR meja (tanpa login staff, dilindungi rate limit `throttle:qr`). Token QR meja (`{token}`) otomatis mengenali grup meja jika meja tergabung dalam grup.
+
+| Method | Endpoint | Keterangan |
+|---|---|---|
+| GET | `/api/qr/{token}/session` | Ambil detail meja, sesi aktif, dan order aktif (resource publik aman, tanpa data staff/catatan internal) |
+| POST | `/api/qr/{token}/session` | Buka sesi meja dari QR publik |
+| GET | `/api/qr/{token}/menu` | Lihat daftar menu publik outlet untuk meja tersebut |
+| POST | `/api/qr/{token}/orders` | Buat order baru dari QR (hanya jika belum ada sesi aktif; `auto_open_session_on_qr` harus aktif) |
+| POST | `/api/qr/{token}/orders/items` | Tambah item ke order aktif meja (`source: qr`) |
+| POST | `/api/qr/{token}/payments/qris` | Buat/dapatkan QRIS dinamis untuk meja (`Idempotency-Key` opsional) |
+| GET | `/api/qr/{token}/payments/{payment}` | Cek status pembayaran QRIS meja |
+| POST | `/api/qr/{token}/call-waiter` | Panggil waiter dari QR |
+| POST | `/api/qr/{token}/request-bill` | Minta bill dari QR |
 
 ## Role dan permission
 

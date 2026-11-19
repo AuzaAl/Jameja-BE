@@ -19,7 +19,9 @@ use App\Http\Controllers\Api\OrderController;
 use App\Http\Controllers\Api\OutletController;
 use App\Http\Controllers\Api\PaymentController;
 use App\Http\Controllers\Api\PaymentWebhookController;
+use App\Http\Controllers\Api\QrMenuController;
 use App\Http\Controllers\Api\QrOrderController;
+use App\Http\Controllers\Api\QrPaymentController;
 use App\Http\Controllers\Api\QrServiceRequestController;
 use App\Http\Controllers\Api\QrSessionController;
 use App\Http\Controllers\Api\ReportController;
@@ -44,8 +46,17 @@ Route::get('/health', fn () => ApiResponse::success(
 Route::post('/webhooks/payment', PaymentWebhookController::class)
     ->middleware('throttle:payment-webhook');
 
-// Public QR entry: customers scan the table QR and optionally auto-open a session ([07.3]).
+// Public QR entry: customer menu, session status, and QRIS self-service payment.
+Route::get('/qr/{token}/menu', [QrMenuController::class, 'index'])
+    ->middleware('throttle:qr');
+Route::get('/qr/{token}/session', [QrSessionController::class, 'show'])
+    ->middleware('throttle:qr');
 Route::post('/qr/{token}/session', [QrSessionController::class, 'store'])
+    ->middleware('throttle:qr');
+Route::post('/qr/{token}/payments/qris', [QrPaymentController::class, 'store'])
+    ->middleware(['throttle:qr', 'idempotency']);
+Route::get('/qr/{token}/payments/{payment}', [QrPaymentController::class, 'show'])
+    ->whereNumber('payment')
     ->middleware('throttle:qr');
 
 // Public QR ordering into the same table bill ([08.1], [08.2]).

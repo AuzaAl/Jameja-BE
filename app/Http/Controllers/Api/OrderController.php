@@ -42,6 +42,7 @@ class OrderController
             'payment_status' => ['sometimes', Rule::enum(PaymentStatus::class)],
             'station' => ['sometimes', Rule::enum(Station::class)],
             'dining_table_id' => ['sometimes', 'integer', 'min:1'],
+            'source' => ['sometimes', Rule::in(['qr', 'cashier', 'waiter'])],
             'active' => ['sometimes', 'boolean'],
             'search' => ['sometimes', 'string', 'max:100'],
             'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
@@ -85,6 +86,10 @@ class OrderController
             ->when(
                 isset($validated['dining_table_id']),
                 fn ($query) => $query->where('dining_table_id', (int) $validated['dining_table_id']),
+            )
+            ->when(
+                isset($validated['source']),
+                fn ($query) => $query->where('source', $validated['source']),
             )
             ->when(
                 isset($validated['search']),
@@ -278,11 +283,13 @@ class OrderController
 
         $target = OrderStatus::from((string) $validated['status']);
 
-        if (! $this->canUpdateStatus($user, $order, $target)) {
+        $stations = $this->statusUpdateStations($user, $order, $target);
+
+        if ($stations === false) {
             return ApiResponse::forbidden('Anda tidak memiliki hak akses untuk mengubah status pesanan ini.');
         }
 
-        $updatedOrder = $statuses->transition($order, $target);
+        $updatedOrder = $statuses->transition($order, $target, $stations);
 
         return ApiResponse::success([
             'order' => new OrderResource($updatedOrder),
@@ -384,24 +391,35 @@ class OrderController
         ];
     }
 
-    private function canUpdateStatus(User $user, Order $order, OrderStatus $target): bool
+    /**
+     * @return array<int, Station>|false|null Null berarti seluruh station (staff dengan orders.edit).
+     */
+    private function statusUpdateStations(User $user, Order $order, OrderStatus $target): array|false|null
     {
         if ($user->can(Permission::OrdersEdit->value)) {
-            return true;
+            return null;
         }
 
-        $station = match (true) {
-            $user->can(Permission::KdsKitchenUpdate->value)
-                && $order->items()->where('station', Station::Kitchen->value)->exists() => Station::Kitchen,
-            $user->can(Permission::KdsBarUpdate->value)
-                && $order->items()->where('station', Station::Bar->value)->exists() => Station::Bar,
-            default => null,
-        };
-
-        if ($station === null) {
+        if (! in_array($target, [OrderStatus::Preparing, OrderStatus::Ready], true)) {
             return false;
         }
 
-        return in_array($target, [OrderStatus::Preparing, OrderStatus::Ready], true);
+        $stations = [];
+
+        if (
+            $user->can(Permission::KdsKitchenUpdate->value)
+            && $order->items()->whereNull('voided_at')->where('station', Station::Kitchen->value)->exists()
+        ) {
+            $stations[] = Station::Kitchen;
+        }
+
+        if (
+            $user->can(Permission::KdsBarUpdate->value)
+            && $order->items()->whereNull('voided_at')->where('station', Station::Bar->value)->exists()
+        ) {
+            $stations[] = Station::Bar;
+        }
+
+        return $stations === [] ? false : $stations;
     }
 }

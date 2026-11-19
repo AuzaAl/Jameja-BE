@@ -3,6 +3,7 @@
 namespace App\Services\Payments;
 
 use App\Contracts\Payments\PaymentGateway;
+use App\Enums\OrderStatus;
 use App\Enums\PaymentStatus;
 use App\Events\CashierPaymentReceived;
 use App\Events\PaymentStatusChanged;
@@ -18,6 +19,7 @@ use App\Services\Payments\Data\PaymentWebhookResult;
 use App\Services\Payments\Data\QrisChargeResult;
 use App\Services\Tables\TableSessionService;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Symfony\Component\HttpFoundation\Response;
 use Throwable;
 
@@ -713,6 +715,33 @@ final class PaymentService
 
     private function applySettledPayment(Order $order, Payment $payment): void
     {
+        if ($order->status === OrderStatus::Cancelled) {
+            $order->forceFill([
+                'paid_amount' => min(
+                    (int) $order->total_amount,
+                    (int) $order->paid_amount + (int) $payment->amount,
+                ),
+            ])->save();
+
+            $payment->forceFill([
+                'notes' => mb_substr(trim(sprintf(
+                    '%s Late settlement diterima setelah sesi dibatalkan; refund manual diperlukan.',
+                    $payment->notes ?? '',
+                )), 0, 500),
+            ])->save();
+
+            $this->applyStatus($order, PaymentStatus::Paid, $payment);
+
+            Log::warning('Late payment settlement received for a cancelled order.', [
+                'order_id' => $order->getKey(),
+                'order_code' => $order->code,
+                'payment_id' => $payment->getKey(),
+                'amount' => $payment->amount,
+            ]);
+
+            return;
+        }
+
         if ($payment->bill_split_id !== null) {
             /** @var BillSplit|null $split */
             $split = BillSplit::query()
