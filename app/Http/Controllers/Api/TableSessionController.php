@@ -97,17 +97,24 @@ class TableSessionController
     public function close(
         Request $request,
         DiningTable $table,
+        OutletContext $outletContext,
         SensitiveActionLogger $logger,
         TableSessionService $sessions,
     ): JsonResponse {
+        $outletId = $outletContext->id($request);
+
+        if ($outletId === null) {
+            return ApiResponse::conflict('Pilih outlet terlebih dahulu untuk melanjutkan.');
+        }
+
+        if ((int) $table->outlet_id !== $outletId) {
+            return ApiResponse::notFound('Meja tidak ditemukan pada outlet aktif.');
+        }
+
         $user = $request->user();
 
         if ($user === null) {
             return ApiResponse::unauthorized();
-        }
-
-        if (! $user->canAccessOutlet((int) $table->outlet_id)) {
-            return ApiResponse::forbidden('Anda tidak memiliki akses ke meja di outlet ini.');
         }
 
         if (! $user->can(Permission::TablesClose->value)) {

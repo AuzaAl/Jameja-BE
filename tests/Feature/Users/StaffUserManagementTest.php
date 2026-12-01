@@ -87,7 +87,8 @@ it('assigns and changes staff roles and exposes assignable roles ([06.11])', fun
     withBearerToken($this, $this->adminToken)
         ->getJson('/api/users/roles')
         ->assertOk()
-        ->assertJsonCount(4, 'data')
+        ->assertJsonCount(5, 'data')
+        ->assertJsonFragment(['value' => Role::Supervisor->value])
         ->assertJsonFragment(['value' => Role::Kasir->value])
         ->assertJsonMissing(['value' => Role::Admin->value]);
 

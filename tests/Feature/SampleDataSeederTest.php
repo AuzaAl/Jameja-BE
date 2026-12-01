@@ -51,14 +51,15 @@ it('seeds global menu categories and routes items to the correct station', funct
 it('seeds one account per role at each outlet', function () {
     $this->seed(DatabaseSeeder::class);
 
-    expect(SpatieRole::count())->toBe(5)
-        ->and(User::count())->toBe(10);
+    expect(SpatieRole::count())->toBe(6)
+        ->and(User::count())->toBe(11);
 
     foreach (Role::cases() as $role) {
         expect(SpatieRole::where('name', $role->value)->exists())->toBeTrue();
     }
 
     expect(User::role(Role::Kasir->value)->count())->toBe(3)
+        ->and(User::role(Role::Supervisor->value)->count())->toBe(1)
         ->and(User::role(Role::Waiter->value)->count())->toBe(2)
         ->and(User::role(Role::Kitchen->value)->count())->toBe(2)
         ->and(User::role(Role::Bar->value)->count())->toBe(2)
@@ -86,6 +87,6 @@ it('is idempotent when seeded multiple times', function () {
         ->and(DiningTable::count())->toBe(16)
         ->and(MenuCategory::count())->toBe(3)
         ->and(Menu::count())->toBe(12)
-        ->and(SpatieRole::count())->toBe(5)
-        ->and(User::count())->toBe(10);
+        ->and(SpatieRole::count())->toBe(6)
+        ->and(User::count())->toBe(11);
 });

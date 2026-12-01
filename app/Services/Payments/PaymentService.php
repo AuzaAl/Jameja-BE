@@ -9,6 +9,7 @@ use App\Events\CashierPaymentReceived;
 use App\Events\PaymentStatusChanged;
 use App\Exceptions\Payments\InvalidPaymentNotificationException;
 use App\Exceptions\Payments\PaymentGatewayException;
+use App\Jobs\PrintReceipt;
 use App\Models\BillSplit;
 use App\Models\Order;
 use App\Models\Payment;
@@ -834,6 +835,14 @@ final class PaymentService
 
         if ($target === PaymentStatus::Paid && $payment->method === 'qris') {
             event(new CashierPaymentReceived($order, $payment));
+        }
+
+        if (
+            $target === PaymentStatus::Paid
+            && (bool) config('printing.enabled', false)
+            && (bool) config('printing.receipts_enabled', false)
+        ) {
+            PrintReceipt::dispatch($order->getKey(), $payment->getKey())->afterCommit();
         }
 
         return true;

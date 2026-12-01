@@ -46,7 +46,8 @@ final class ReceiptPrinter
             return;
         }
 
-        $receiptId = $this->receiptId($order, $payment);
+        $payload = $this->buildPayload($order, $payment);
+        $receiptId = (string) $payload['ticket_id'];
 
         $request = Http::acceptJson()
             ->asJson()
@@ -62,7 +63,7 @@ final class ReceiptPrinter
         $request
             ->post(
                 (string) config('printing.agent_url'),
-                $this->payload($order, $payment, $receiptId),
+                $payload,
             )
             ->throw();
 
@@ -73,23 +74,26 @@ final class ReceiptPrinter
         ]);
     }
 
-    private function receiptId(Order $order, Payment $payment): string
-    {
-        return hash('sha256', implode('|', [
-            'receipt',
-            $order->getKey(),
-            $payment->getKey(),
-        ]));
-    }
-
     /**
+     * Bangun payload ESC-POS untuk struk resmi (jika ada payment lunas) atau bill sementara.
+     *
      * @return array<string, mixed>
      */
-    private function payload(Order $order, Payment $payment, string $receiptId): array
+    public function buildPayload(Order $order, ?Payment $payment = null): array
     {
+        $order->loadMissing(['items', 'diningTable', 'openedBy']);
+
+        $ticketId = $payment !== null
+            ? $this->receiptId($order, $payment)
+            : hash('sha256', implode('|', [
+                'guest_check',
+                $order->getKey(),
+                (string) $order->updated_at->getTimestamp(),
+            ]));
+
         return [
-            'ticket_id' => $receiptId,
-            'type' => 'receipt',
+            'ticket_id' => $ticketId,
+            'type' => $payment !== null ? 'receipt' : 'guest_check',
             'template' => (string) config('printing.templates.receipt'),
             'printer' => [
                 'type' => (string) config('printing.printer.type'),
@@ -121,8 +125,10 @@ final class ReceiptPrinter
                 'rounding_increment' => $order->rounding_increment,
                 'rounding_amount' => $order->rounding_amount,
                 'total_amount' => $order->total_amount,
+                'paid_amount' => $order->paid_amount,
+                'remaining_amount' => $order->remainingAmount(),
             ],
-            'payment' => [
+            'payment' => $payment === null ? null : [
                 'id' => $payment->getKey(),
                 'provider' => $payment->provider,
                 'method' => $payment->method,
@@ -134,6 +140,7 @@ final class ReceiptPrinter
                 'paid_at' => $payment->paid_at?->toIso8601String(),
             ],
             'items' => $order->items
+                ->filter(fn (OrderItem $item): bool => $item->voided_at === null)
                 ->sortBy('id')
                 ->map(fn (OrderItem $item): array => [
                     'id' => $item->getKey(),
@@ -147,5 +154,14 @@ final class ReceiptPrinter
                 ->all(),
             'generated_at' => now()->toIso8601String(),
         ];
+    }
+
+    private function receiptId(Order $order, Payment $payment): string
+    {
+        return hash('sha256', implode('|', [
+            'receipt',
+            $order->getKey(),
+            $payment->getKey(),
+        ]));
     }
 }

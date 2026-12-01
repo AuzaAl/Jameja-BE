@@ -76,11 +76,15 @@ class User extends Authenticatable
     }
 
     /**
-     * Hanya kasir dan waiter yang boleh login dengan PIN.
+     * Supervisor, kasir, dan waiter dapat menggunakan autentikasi PIN.
      */
     public function canUsePin(): bool
     {
-        return $this->hasAnyRole([Role::Kasir->value, Role::Waiter->value]);
+        return $this->hasAnyRole([
+            Role::Supervisor->value,
+            Role::Kasir->value,
+            Role::Waiter->value,
+        ]);
     }
 
     public function isPinLocked(): bool

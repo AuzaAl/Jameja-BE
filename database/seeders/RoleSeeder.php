@@ -31,6 +31,29 @@ class RoleSeeder extends Seeder
         $rolePermissions = [
             RoleEnum::Admin->value => PermissionEnum::values(),
 
+            RoleEnum::Supervisor->value => [
+                PermissionEnum::OrdersView->value,
+                PermissionEnum::OrdersCreate->value,
+                PermissionEnum::OrdersEdit->value,
+                PermissionEnum::OrdersCancel->value,
+                PermissionEnum::OrdersVoid->value,
+                PermissionEnum::OrdersDiscount->value,
+                PermissionEnum::TablesView->value,
+                PermissionEnum::TablesManage->value,
+                PermissionEnum::TablesClose->value,
+                PermissionEnum::PaymentsProcess->value,
+                PermissionEnum::PaymentsRefund->value,
+                PermissionEnum::KdsKitchenView->value,
+                PermissionEnum::KdsKitchenUpdate->value,
+                PermissionEnum::KdsBarView->value,
+                PermissionEnum::KdsBarUpdate->value,
+                PermissionEnum::MenuView->value,
+                PermissionEnum::MenuManage->value,
+                PermissionEnum::ReportsView->value,
+                PermissionEnum::UsersManage->value,
+                PermissionEnum::AuditView->value,
+            ],
+
             RoleEnum::Kasir->value => [
                 PermissionEnum::OrdersView->value,
                 PermissionEnum::OrdersCreate->value,

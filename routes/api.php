@@ -9,6 +9,7 @@ use App\Http\Controllers\Api\Auth\MeController;
 use App\Http\Controllers\Api\Auth\PinLoginController;
 use App\Http\Controllers\Api\Auth\ResetPasswordController;
 use App\Http\Controllers\Api\Auth\UnlockController;
+use App\Http\Controllers\Api\Auth\VerifyPinController;
 use App\Http\Controllers\Api\BillSplitController;
 use App\Http\Controllers\Api\DiningTableController;
 use App\Http\Controllers\Api\DiningTableQrController;
@@ -19,6 +20,7 @@ use App\Http\Controllers\Api\OrderController;
 use App\Http\Controllers\Api\OutletController;
 use App\Http\Controllers\Api\PaymentController;
 use App\Http\Controllers\Api\PaymentWebhookController;
+use App\Http\Controllers\Api\PrintController;
 use App\Http\Controllers\Api\QrMenuController;
 use App\Http\Controllers\Api\QrOrderController;
 use App\Http\Controllers\Api\QrPaymentController;
@@ -87,6 +89,7 @@ Route::prefix('auth')->group(function () {
 
             Route::middleware('password.changed')->group(function () {
                 Route::put('outlet', [OutletController::class, 'select']);
+                Route::post('verify-pin', VerifyPinController::class)->middleware('throttle:unlock');
             });
         });
     });
@@ -214,7 +217,14 @@ Route::middleware(['auth:sanctum', 'session.unlocked', 'password.changed'])->gro
         Route::middleware('can:outlets.manage')->group(function () {
             Route::get('/settings/operational', [OperationalSettingController::class, 'show']);
             Route::put('/settings/operational', [OperationalSettingController::class, 'update']);
+            Route::post('/printing/test', [PrintController::class, 'testAgent']);
         });
+
+        // Thermal Print Agent & Receipt/KOT reprint hooks (safe when PRINT_AGENT_ENABLED=false)
+        Route::post('/orders/{order}/print-receipt', [PrintController::class, 'printReceipt'])
+            ->middleware('can:orders.view');
+        Route::post('/orders/{order}/print-ticket', [PrintController::class, 'printTicket'])
+            ->middleware('can:orders.view');
 
         Route::patch('/orders/{order}/status', [OrderController::class, 'updateStatus']);
         Route::post('/orders/{order}/cancel', [OrderController::class, 'cancel'])

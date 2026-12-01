@@ -28,7 +28,7 @@ class PinLoginController
 
         if (! $user->canUsePin()) {
             return ApiResponse::error(
-                'Login PIN hanya tersedia untuk kasir dan waiter.',
+                'Login PIN hanya tersedia untuk supervisor, kasir, dan waiter.',
                 Response::HTTP_FORBIDDEN,
                 null,
                 null,

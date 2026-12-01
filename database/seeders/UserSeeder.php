@@ -20,6 +20,7 @@ class UserSeeder extends Seeder
         /** @var array<int, array{name: string, email: string, role: RoleEnum, outlet: Outlet|null, pin: string|null, must_change_password: bool}> $users */
         $users = [
             ['name' => 'Admin JaMeja', 'email' => 'admin@jameja.test', 'role' => RoleEnum::Admin, 'outlet' => null, 'pin' => null, 'must_change_password' => false],
+            ['name' => 'Supervisor Pusat', 'email' => 'supervisor.pusat@jameja.test', 'role' => RoleEnum::Supervisor, 'outlet' => $pusat, 'pin' => '123456', 'must_change_password' => false],
             ['name' => 'Kasir Pusat', 'email' => 'kasir.pusat@jameja.test', 'role' => RoleEnum::Kasir, 'outlet' => $pusat, 'pin' => '1234', 'must_change_password' => false],
             ['name' => 'Waiter Pusat', 'email' => 'waiter.pusat@jameja.test', 'role' => RoleEnum::Waiter, 'outlet' => $pusat, 'pin' => '1234', 'must_change_password' => false],
             ['name' => 'Dapur Pusat', 'email' => 'kitchen.pusat@jameja.test', 'role' => RoleEnum::Kitchen, 'outlet' => $pusat, 'pin' => null, 'must_change_password' => false],

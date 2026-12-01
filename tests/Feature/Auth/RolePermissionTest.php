@@ -25,9 +25,12 @@ function withStaffToken(mixed $test, string $token): mixed
     return $test->withHeader('Authorization', 'Bearer '.$token);
 }
 
-it('seeds all 5 roles and granular permissions ([05.15], [05.16])', function () {
+it('seeds all 6 roles and granular permissions ([05.15], [05.16])', function () {
     $adminUser = User::factory()->create();
     $adminUser->assignRole(RoleEnum::Admin->value);
+
+    $supervisorUser = User::factory()->create();
+    $supervisorUser->assignRole(RoleEnum::Supervisor->value);
 
     $kasirUser = User::factory()->create();
     $kasirUser->assignRole(RoleEnum::Kasir->value);
@@ -46,6 +49,13 @@ it('seeds all 5 roles and granular permissions ([05.15], [05.16])', function () 
         ->and($adminUser->can(PermissionEnum::OrdersDiscount->value))->toBeTrue()
         ->and($adminUser->can(PermissionEnum::TablesClose->value))->toBeTrue()
         ->and($adminUser->can(PermissionEnum::AuditView->value))->toBeTrue();
+
+    // Supervisor has operational + master manage permissions, but NOT outlets.manage
+    expect($supervisorUser->can(PermissionEnum::OrdersVoid->value))->toBeTrue()
+        ->and($supervisorUser->can(PermissionEnum::MenuManage->value))->toBeTrue()
+        ->and($supervisorUser->can(PermissionEnum::TablesManage->value))->toBeTrue()
+        ->and($supervisorUser->can(PermissionEnum::UsersManage->value))->toBeTrue()
+        ->and($supervisorUser->can(PermissionEnum::OutletsManage->value))->toBeFalse();
 
     // Kasir has discount and table close, but NOT void or audit view
     expect($kasirUser->can(PermissionEnum::OrdersDiscount->value))->toBeTrue()

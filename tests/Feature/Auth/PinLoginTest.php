@@ -81,3 +81,26 @@ it('accepts the correct PIN after the temporary lock expires', function () {
     expect($user->fresh()->pin_failed_attempts)->toBe(0)
         ->and($user->fresh()->pin_locked_until)->toBeNull();
 });
+
+it('verifies supervisor PIN for sensitive action authorization', function () {
+    $outlet = Outlet::factory()->create();
+
+    $supervisor = User::factory()->withPin('654321')->create(['outlet_id' => $outlet->id]);
+    $supervisor->assignRole(Role::Supervisor->value);
+
+    $kasir = User::factory()->withPin('1234')->create(['outlet_id' => $outlet->id]);
+    $kasir->assignRole(Role::Kasir->value);
+
+    $token = $kasir->createToken('test', ['*'])->plainTextToken;
+
+    $this->withHeader('Authorization', 'Bearer '.$token)
+        ->postJson('/api/auth/verify-pin', ['pin' => '654321'])
+        ->assertOk()
+        ->assertJsonPath('data.authorized', true)
+        ->assertJsonPath('data.authorizer.id', $supervisor->id);
+
+    $this->withHeader('Authorization', 'Bearer '.$token)
+        ->postJson('/api/auth/verify-pin', ['pin' => '1234'])
+        ->assertUnauthorized()
+        ->assertJsonPath('code', 'invalid_pin');
+});
