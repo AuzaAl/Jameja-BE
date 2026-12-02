@@ -50,7 +50,15 @@ return [
     |
     */
 
-    'expiration' => null,
+    'expiration' => (static function (): ?int {
+        $value = env('SANCTUM_TOKEN_EXPIRATION_MINUTES', 720);
+
+        if ($value === null || $value === '') {
+            return null;
+        }
+
+        return max(1, (int) $value);
+    })(),
 
     /*
     |--------------------------------------------------------------------------

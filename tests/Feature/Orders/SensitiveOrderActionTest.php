@@ -101,12 +101,47 @@ it('rejects voiding the last remaining active item on an order ([05.17])', funct
         ->assertStatus(409);
 });
 
-it('allows kasir or admin to apply a valid discount to an order ([05.17])', function () {
+it('allows kasir to apply <=15% discount directly and requires supervisor step-up above 15% ([05.17])', function () {
+    // 15% discount (9_000 / 60_000) succeeds without supervisor PIN
+    withBearerToken($this, $this->kasirToken)
+        ->postJson('/api/actions/discount', [
+            'order_id' => $this->order->id,
+            'discount_amount' => 9_000,
+            'reason' => 'Promo standar 15%',
+        ])
+        ->assertOk()
+        ->assertJsonPath('data.order.discount_amount', 9_000);
+
+    // >15% discount (10_000 / 60_000) requires supervisor step-up
+    withBearerToken($this, $this->kasirToken)
+        ->postJson('/api/actions/discount', [
+            'order_id' => $this->order->id,
+            'discount_amount' => 10_000,
+            'reason' => 'Diskon member VIP',
+        ])
+        ->assertForbidden()
+        ->assertJsonPath('code', 'supervisor_pin_required');
+
+    // Wrong-permission step-up token is rejected
+    $wrongPermToken = supervisorStepUpTokenFor($this, $this->kasirToken, $this->outlet, 'orders.cancel');
+    withBearerToken($this, $this->kasirToken)
+        ->postJson('/api/actions/discount', [
+            'order_id' => $this->order->id,
+            'discount_amount' => 10_000,
+            'reason' => 'Diskon member VIP',
+            'step_up_token' => $wrongPermToken,
+        ])
+        ->assertForbidden()
+        ->assertJsonPath('code', 'invalid_step_up_token');
+
+    $stepUpToken = supervisorStepUpTokenFor($this, $this->kasirToken, $this->outlet, 'orders.discount');
+
     $response = withBearerToken($this, $this->kasirToken)
         ->postJson('/api/actions/discount', [
             'order_id' => $this->order->id,
             'discount_amount' => 10_000,
             'reason' => 'Diskon member VIP',
+            'step_up_token' => $stepUpToken,
         ]);
 
     $response->assertOk()
@@ -119,9 +154,21 @@ it('allows kasir or admin to apply a valid discount to an order ([05.17])', func
     expect($this->order->fresh()->discount_amount)->toBe(10_000)
         ->and($this->order->fresh()->total_amount)->toBe(50_000);
 
+    // Replaying single-use step-up token is rejected
+    withBearerToken($this, $this->kasirToken)
+        ->postJson('/api/actions/discount', [
+            'order_id' => $this->order->id,
+            'discount_amount' => 12_000,
+            'reason' => 'Diskon ulang',
+            'step_up_token' => $stepUpToken,
+        ])
+        ->assertForbidden()
+        ->assertJsonPath('code', 'invalid_step_up_token');
+
     $activity = Activity::query()->where('log_name', 'sensitive_action')->latest('id')->first();
     expect($activity)->not->toBeNull()
         ->and($response->json('data.audit_log_id'))->toBe($activity->id)
+        ->and($activity->properties['authorized_by_name'] ?? null)->not->toBeEmpty()
         ->and($activity->description)->toContain('diskon');
 });
 

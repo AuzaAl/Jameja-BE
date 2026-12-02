@@ -336,7 +336,7 @@ final class TableSessionService
 
             $target = match ($lockedOrder->payment_status) {
                 PaymentStatus::Paid => DiningTableStatus::Paid,
-                PaymentStatus::Refunded => DiningTableStatus::Payment,
+                PaymentStatus::PartiallyPaid, PaymentStatus::Refunded => DiningTableStatus::Payment,
                 default => null,
             };
 

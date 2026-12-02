@@ -87,3 +87,74 @@ it('does not cache failed requests allowing retry', function () {
         ->assertStatus(422)
         ->assertHeader('Idempotent-Replayed', 'false');
 });
+
+it('rejects reusing an idempotency key with a different payload', function () {
+    $key = 'mismatch-key-'.uniqid();
+
+    $this->withHeader('Idempotency-Key', $key)
+        ->postJson('/test/idempotent-order', ['quantity' => 1])
+        ->assertOk()
+        ->assertHeader('Idempotent-Replayed', 'false');
+
+    $this->withHeader('Idempotency-Key', $key)
+        ->postJson('/test/idempotent-order', ['quantity' => 2])
+        ->assertStatus(409)
+        ->assertJsonPath('code', 'idempotency_conflict');
+});
+
+it('isolates idempotency keys across HTTP methods and QR guest sessions', function () {
+    Route::middleware(['idempotency'])->group(function () {
+        Route::delete('/test/idempotent-order', function () {
+            return response()->json([
+                'success' => true,
+                'data' => ['deleted' => true],
+            ]);
+        });
+    });
+
+    $key = 'cross-scope-key-'.uniqid();
+
+    $this->withHeaders([
+        'Idempotency-Key' => $key,
+        'X-Qr-Session' => 'qr-session-a',
+    ])
+        ->postJson('/test/idempotent-order', ['quantity' => 1])
+        ->assertOk()
+        ->assertJsonPath('data.order_id', 999)
+        ->assertHeader('Idempotent-Replayed', 'false');
+
+    $this->withHeaders([
+        'Idempotency-Key' => $key,
+        'X-Qr-Session' => 'qr-session-b',
+    ])
+        ->postJson('/test/idempotent-order', ['quantity' => 1])
+        ->assertOk()
+        ->assertHeader('Idempotent-Replayed', 'false');
+
+    $this->withHeaders([
+        'Idempotency-Key' => $key,
+        'X-Qr-Session' => 'qr-session-a',
+    ])
+        ->deleteJson('/test/idempotent-order')
+        ->assertOk()
+        ->assertJsonPath('data.deleted', true)
+        ->assertHeader('Idempotent-Replayed', 'false');
+});
+
+it('returns conflict when an idempotency key is already processing', function () {
+    $key = 'processing-key-'.uniqid();
+    $body = json_encode(['quantity' => 1], JSON_THROW_ON_ERROR);
+    $requestHash = hash('sha256', 'POST|test/idempotent-order|'.$body);
+    $cacheKey = 'idempotency:'.sha1('guest:|POST|test/idempotent-order|'.$key);
+
+    \Illuminate\Support\Facades\Cache::put($cacheKey, [
+        'status' => 'processing',
+        'request_hash' => $requestHash,
+        'body' => null,
+    ], 15);
+
+    $this->withHeader('Idempotency-Key', $key)
+        ->postJson('/test/idempotent-order', ['quantity' => 1])
+        ->assertStatus(409)
+        ->assertJsonPath('code', 'idempotency_conflict');
+});

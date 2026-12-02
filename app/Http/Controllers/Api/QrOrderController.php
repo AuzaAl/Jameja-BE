@@ -29,6 +29,10 @@ class QrOrderController
 
         $activeSession = $context->activeOrder($table);
 
+        if ($mismatch = $context->resolveSessionHeader($request, $activeSession)) {
+            return $mismatch;
+        }
+
         if ($activeSession !== null) {
             return ApiResponse::error(
                 'Sesi meja sudah aktif. Silakan tambahkan item ke pesanan yang ada.',
@@ -90,6 +94,10 @@ class QrOrderController
 
         if ($activeSession === null) {
             return ApiResponse::conflict('Tidak ada sesi aktif pada meja ini.');
+        }
+
+        if ($mismatch = $context->resolveSessionHeader($request, $activeSession, requireWhenActive: true)) {
+            return $mismatch;
         }
 
         $validated = $request->validate([

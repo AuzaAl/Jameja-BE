@@ -82,11 +82,33 @@ final class ReportExporter
 
     private function csvValue(int|float|string|bool|null $value): string
     {
-        return match (true) {
-            $value === null => '',
-            is_bool($value) => $value ? '1' : '0',
-            default => (string) $value,
-        };
+        if ($value === null) {
+            return '';
+        }
+
+        if (is_bool($value)) {
+            return $value ? '1' : '0';
+        }
+
+        if (is_int($value) || is_float($value)) {
+            return (string) $value;
+        }
+
+        $text = (string) $value;
+
+        // Neutralize CSV formula prefixes when plain strings begin with formula triggers.
+        if ($text !== '' && preg_match('/^[\t\r ]*[=+\-@\t\r]/', $text) === 1) {
+            return "'".$text;
+        }
+
+        return $text;
+    }
+
+    private function sanitizeXmlText(string $value): string
+    {
+        $stripped = preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/', '', $value) ?? $value;
+
+        return htmlspecialchars($stripped, ENT_QUOTES | ENT_XML1, 'UTF-8');
     }
 
     private function contentTypes(): string
@@ -114,10 +136,8 @@ XML;
 
     private function workbook(string $sheetName): string
     {
-        $name = htmlspecialchars(
+        $name = $this->sanitizeXmlText(
             mb_substr($sheetName !== '' ? $sheetName : 'Laporan', 0, 31),
-            ENT_QUOTES | ENT_XML1,
-            'UTF-8',
         );
 
         return <<<XML
@@ -180,7 +200,7 @@ XML;
                 continue;
             }
 
-            $text = htmlspecialchars((string) ($value ?? ''), ENT_QUOTES | ENT_XML1, 'UTF-8');
+            $text = $this->sanitizeXmlText((string) ($value ?? ''));
             $xml .= '<c r="'.$cell.'" t="inlineStr"><is><t xml:space="preserve">'.$text.'</t></is></c>';
         }
 

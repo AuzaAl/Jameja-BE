@@ -103,20 +103,20 @@ final class TicketPrinter
             ],
             'order' => [
                 'id' => $order->getKey(),
-                'code' => $order->code,
-                'notes' => $order->notes,
+                'code' => PrintSanitizer::text($order->code),
+                'notes' => PrintSanitizer::text($order->notes),
                 'created_at' => $order->created_at->toIso8601String(),
                 'table' => [
                     'id' => $order->diningTable?->getKey(),
-                    'code' => $order->diningTable?->code,
-                    'name' => $order->diningTable?->name,
+                    'code' => PrintSanitizer::text($order->diningTable?->code),
+                    'name' => PrintSanitizer::text($order->diningTable?->name),
                 ],
             ],
             'items' => $items->map(fn (OrderItem $item): array => [
                 'id' => $item->getKey(),
-                'menu_name' => $item->menu_name,
+                'menu_name' => PrintSanitizer::text($item->menu_name),
                 'quantity' => $item->quantity,
-                'notes' => $item->notes,
+                'notes' => PrintSanitizer::text($item->notes),
             ])->all(),
             'generated_at' => now()->toIso8601String(),
         ];

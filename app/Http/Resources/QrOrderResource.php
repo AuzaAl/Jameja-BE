@@ -33,6 +33,7 @@ class QrOrderResource extends JsonResource
             'remaining_amount' => $this->remainingAmount(),
             'opened_via' => $this->opened_via,
             'source' => $this->source,
+            'session_token' => $this->when($this->status->isActive(), fn () => $this->qr_session_token),
             'items' => QrOrderItemResource::collection($this->whenLoaded('items')),
             'created_at' => $this->created_at->toIso8601String(),
             'closed_at' => $this->closed_at?->toIso8601String(),

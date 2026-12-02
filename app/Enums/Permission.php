@@ -31,6 +31,7 @@ enum Permission: string
 
     // Menu Management
     case MenuView = 'menu.view';
+    case MenuToggleAvailability = 'menu.availability';
     case MenuManage = 'menu.manage';
 
     // Management & Reports
@@ -58,6 +59,7 @@ enum Permission: string
             self::KdsBarView => 'Lihat Display Bar',
             self::KdsBarUpdate => 'Update Status Minuman Bar',
             self::MenuView => 'Lihat Menu',
+            self::MenuToggleAvailability => 'Ubah Ketersediaan Stok Menu',
             self::MenuManage => 'Kelola Menu & Harga',
             self::ReportsView => 'Lihat Laporan Penjualan',
             self::OutletsManage => 'Kelola Outlet & Pengaturan',

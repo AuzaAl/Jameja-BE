@@ -56,7 +56,7 @@ Route::get('/qr/{token}/session', [QrSessionController::class, 'show'])
 Route::post('/qr/{token}/session', [QrSessionController::class, 'store'])
     ->middleware('throttle:qr');
 Route::post('/qr/{token}/payments/qris', [QrPaymentController::class, 'store'])
-    ->middleware(['throttle:qr', 'idempotency']);
+    ->middleware(['throttle:qr', 'idempotency:required']);
 Route::get('/qr/{token}/payments/{payment}', [QrPaymentController::class, 'show'])
     ->whereNumber('payment')
     ->middleware('throttle:qr');
@@ -89,7 +89,7 @@ Route::prefix('auth')->group(function () {
 
             Route::middleware('password.changed')->group(function () {
                 Route::put('outlet', [OutletController::class, 'select']);
-                Route::post('verify-pin', VerifyPinController::class)->middleware('throttle:unlock');
+                Route::post('verify-pin', VerifyPinController::class)->middleware(['outlet.selected', 'throttle:unlock']);
             });
         });
     });
@@ -122,6 +122,9 @@ Route::middleware(['auth:sanctum', 'session.unlocked', 'password.changed'])->gro
         Route::post('/menus/{menu}/photo', [MenuController::class, 'storePhoto']);
         Route::delete('/menus/{menu}/photo', [MenuController::class, 'destroyPhoto']);
     });
+
+    Route::patch('/menus/{menu}/availability', [MenuController::class, 'updateAvailability'])
+        ->middleware('can:menu.availability');
 
     // Domain endpoints scoped to an outlet:
     Route::middleware('outlet.selected')->group(function () {
@@ -178,11 +181,11 @@ Route::middleware(['auth:sanctum', 'session.unlocked', 'password.changed'])->gro
         Route::get('/orders/{order}/payments', [PaymentController::class, 'index'])
             ->middleware('can:orders.view');
         Route::post('/orders/{order}/payments/qris', [PaymentController::class, 'createQris'])
-            ->middleware(['can:payments.process', 'idempotency']);
+            ->middleware(['can:payments.process', 'idempotency:required']);
         Route::post('/orders/{order}/payments/manual', [PaymentController::class, 'recordManual'])
-            ->middleware(['can:payments.process', 'idempotency']);
+            ->middleware(['can:payments.process', 'idempotency:required']);
         Route::post('/orders/{order}/payments/refund', [PaymentController::class, 'refund'])
-            ->middleware(['can:payments.refund', 'idempotency']);
+            ->middleware(['can:payments.refund', 'idempotency:required']);
 
         // Shift kasir & rekonsiliasi kas ([11.12], [11.13]).
         Route::post('/shifts/open', [ShiftController::class, 'open'])
@@ -209,9 +212,9 @@ Route::middleware(['auth:sanctum', 'session.unlocked', 'password.changed'])->gro
         Route::get('/orders/{order}/bill-splits', [BillSplitController::class, 'index'])
             ->middleware('can:orders.view');
         Route::post('/orders/{order}/bill-splits', [BillSplitController::class, 'store'])
-            ->middleware(['can:payments.process', 'idempotency']);
+            ->middleware(['can:payments.process', 'idempotency:required']);
         Route::delete('/orders/{order}/bill-splits', [BillSplitController::class, 'destroy'])
-            ->middleware(['can:payments.process', 'idempotency']);
+            ->middleware(['can:payments.process', 'idempotency:required']);
 
         // Operational tax, service charge, and rounding settings ([10.11]).
         Route::middleware('can:outlets.manage')->group(function () {
@@ -243,6 +246,7 @@ Route::middleware(['auth:sanctum', 'session.unlocked', 'password.changed'])->gro
             Route::get('/tables/{table}/qr', [DiningTableQrController::class, 'show']);
             Route::get('/tables/{table}/qr.svg', [DiningTableQrController::class, 'download'])
                 ->name('tables.qr.download');
+            Route::post('/tables/{table}/qr/rotate', [DiningTableQrController::class, 'rotate']);
         });
 
         // Table actions ([05.17], [07.2], [11.20])
@@ -270,4 +274,4 @@ Route::middleware(['auth:sanctum', 'session.unlocked', 'password.changed'])->gro
 Route::get('/user', fn (Request $request) => ApiResponse::success(
     new UserResource($request->user()?->loadMissing('outlet')),
     'User saat ini.'
-))->middleware(['auth:sanctum', 'session.unlocked']);
+))->middleware(['auth:sanctum', 'session.unlocked', 'password.changed']);

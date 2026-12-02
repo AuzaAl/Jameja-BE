@@ -11,6 +11,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Str;
 use Spatie\Activitylog\Models\Concerns\LogsActivity;
 use Spatie\Activitylog\Support\LogOptions;
 
@@ -22,6 +23,7 @@ use Spatie\Activitylog\Support\LogOptions;
  * @property int|null $opened_by User (kasir/waiter) yang membuka sesi meja
  * @property string $opened_via Sumber sesi: staff atau qr
  * @property string $source Sumber order: qr, cashier, atau waiter
+ * @property string|null $qr_session_token Token sesi QR aktif untuk mencegah lintas sesi
  * @property int|null $closed_by User yang menutup sesi meja
  * @property string $code Kode unik pesanan, e.g. ORD-20261103-0001
  * @property OrderStatus $status
@@ -50,6 +52,7 @@ use Spatie\Activitylog\Support\LogOptions;
     'opened_by',
     'opened_via',
     'source',
+    'qr_session_token',
     'closed_by',
     'closed_at',
     'code',
@@ -71,6 +74,24 @@ class Order extends Model
 {
     /** @use HasFactory<OrderFactory> */
     use HasFactory, LogsActivity;
+
+    /**
+     * Token sesi QR hanya terekspos secara eksplisit lewat resource sesi aktif.
+     *
+     * @var list<string>
+     */
+    protected $hidden = [
+        'qr_session_token',
+    ];
+
+    protected static function booted(): void
+    {
+        static::creating(function (Order $order): void {
+            if (! is_string($order->qr_session_token) || trim($order->qr_session_token) === '') {
+                $order->qr_session_token = Str::uuid()->toString();
+            }
+        });
+    }
 
     /**
      * Catat perubahan status order dan pembayaran untuk audit trail.

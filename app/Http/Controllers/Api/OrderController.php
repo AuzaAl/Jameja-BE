@@ -10,6 +10,7 @@ use App\Http\Resources\OrderResource;
 use App\Models\DiningTable;
 use App\Models\Order;
 use App\Models\User;
+use App\Services\Auth\SupervisorStepUp;
 use App\Services\Orders\OrderService;
 use App\Services\Orders\OrderStatusService;
 use App\Support\ApiResponse;
@@ -161,19 +162,7 @@ class OrderController
             }
         }
 
-        $order->load([
-            'diningTable',
-            'openedBy',
-            'closedBy',
-            'items' => function ($query) use ($kdsOnly, $visibleStations): void {
-                $query->when(
-                    $kdsOnly,
-                    fn ($itemQuery) => $itemQuery
-                        ->whereIn('station', array_map(fn (Station $item): string => $item->value, $visibleStations))
-                        ->whereNull('voided_at'),
-                )->orderBy('id');
-            },
-        ]);
+        $this->loadVisibleOrderRelations($order, $kdsOnly ? $visibleStations : null);
 
         return ApiResponse::success(
             new OrderResource($order),
@@ -290,6 +279,7 @@ class OrderController
         }
 
         $updatedOrder = $statuses->transition($order, $target, $stations);
+        $this->loadVisibleOrderRelations($updatedOrder, $stations);
 
         return ApiResponse::success([
             'order' => new OrderResource($updatedOrder),
@@ -301,6 +291,7 @@ class OrderController
         Order $order,
         OutletContext $outletContext,
         OrderStatusService $statuses,
+        SupervisorStepUp $stepUp,
     ): JsonResponse {
         $outletId = $outletContext->id($request);
 
@@ -317,9 +308,27 @@ class OrderController
 
         $validated = $request->validate([
             'reason' => ['required', 'string', 'max:500'],
+            'step_up_token' => ['nullable', 'string', 'max:128'],
         ]);
 
-        $result = $statuses->cancel($order, $user, (string) $validated['reason']);
+        $authorization = $stepUp->authorize(
+            $request,
+            $user,
+            $outletId,
+            Permission::OrdersCancel->value,
+            isset($validated['step_up_token']) ? (string) $validated['step_up_token'] : null,
+        );
+
+        if (isset($authorization['error'])) {
+            return $authorization['error'];
+        }
+
+        $result = $statuses->cancel(
+            $order,
+            $user,
+            (string) $validated['reason'],
+            $authorization['approval'] ?? null,
+        );
 
         return ApiResponse::success([
             'order' => new OrderResource($result['order']),
@@ -421,5 +430,25 @@ class OrderController
         }
 
         return $stations === [] ? false : $stations;
+    }
+
+    /**
+     * @param  array<int, Station>|null  $visibleStations
+     */
+    private function loadVisibleOrderRelations(Order $order, ?array $visibleStations): void
+    {
+        $order->load([
+            'diningTable',
+            'openedBy',
+            'closedBy',
+            'items' => function ($query) use ($visibleStations): void {
+                $query->when(
+                    $visibleStations !== null,
+                    fn ($itemQuery) => $itemQuery
+                        ->whereIn('station', array_map(fn (Station $item): string => $item->value, $visibleStations))
+                        ->whereNull('voided_at'),
+                )->orderBy('id');
+            },
+        ]);
     }
 }

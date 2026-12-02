@@ -233,6 +233,17 @@ final class MidtransGateway implements PaymentGateway
             strtolower((string) ($payload['fraud_status'] ?? '')),
         );
 
+        $refundedAmount = match ($status) {
+            PaymentStatus::Refunded => $amount,
+            PaymentStatus::PartiallyPaid => $this->resolvePartialRefundAmount($payload),
+            default => 0,
+        };
+
+        if ($status === PaymentStatus::PartiallyPaid && $refundedAmount >= $amount) {
+            $status = PaymentStatus::Refunded;
+            $refundedAmount = $amount;
+        }
+
         return new PaymentNotification(
             providerOrderId: $orderId,
             providerTransactionId: $this->optionalString($payload['transaction_id'] ?? null),
@@ -243,6 +254,7 @@ final class MidtransGateway implements PaymentGateway
                 : null,
             failureReason: $status->isFailed() ? $transactionStatus : null,
             raw: $payload,
+            refundedAmount: $refundedAmount,
         );
     }
 
@@ -258,9 +270,52 @@ final class MidtransGateway implements PaymentGateway
             },
             'pending', 'authorize' => PaymentStatus::Pending,
             'deny', 'cancel', 'expire', 'failure' => PaymentStatus::Failed,
-            'refund', 'partial_refund' => PaymentStatus::Refunded,
+            'refund' => PaymentStatus::Refunded,
+            'partial_refund' => PaymentStatus::PartiallyPaid,
             default => throw new PaymentGatewayException('Status transaksi Midtrans tidak dikenali.'),
         };
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     */
+    private function resolvePartialRefundAmount(array $payload): int
+    {
+        $direct = $payload['refund_amount'] ?? null;
+
+        if (is_int($direct) || is_float($direct) || is_string($direct)) {
+            $parsed = $this->amountToInteger((string) $direct);
+
+            if ($parsed > 0) {
+                return $parsed;
+            }
+        }
+
+        $refunds = $payload['refunds'] ?? null;
+        $sum = 0;
+
+        if (is_array($refunds)) {
+            foreach ($refunds as $entry) {
+                if (! is_array($entry)) {
+                    continue;
+                }
+
+                $entryAmount = $entry['refund_amount'] ?? null;
+
+                if (is_int($entryAmount) || is_float($entryAmount) || is_string($entryAmount)) {
+                    $sum += max(0, $this->amountToInteger((string) $entryAmount));
+                }
+            }
+        }
+
+        if ($sum <= 0) {
+            throw new InvalidPaymentNotificationException(
+                'Nominal partial refund Midtrans tidak valid.',
+                422,
+            );
+        }
+
+        return $sum;
     }
 
     /**

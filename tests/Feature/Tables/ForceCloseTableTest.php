@@ -91,9 +91,19 @@ it('force closes an unpaid stuck session, cancels pending payment, and records a
             'type' => ServiceRequestType::RequestBill,
         ]);
 
+    withBearerToken($this, $this->kasirToken)
+        ->postJson('/api/tables/'.$table->id.'/force-close', [
+            'reason' => 'Meja macet setelah QRIS kedaluwarsa',
+        ])
+        ->assertForbidden()
+        ->assertJsonPath('code', 'supervisor_pin_required');
+
+    $stepUpToken = supervisorStepUpTokenFor($this, $this->kasirToken, $this->outlet, 'tables.close');
+
     $response = withBearerToken($this, $this->kasirToken)
         ->postJson('/api/tables/'.$table->id.'/force-close', [
             'reason' => 'Meja macet setelah QRIS kedaluwarsa',
+            'step_up_token' => $stepUpToken,
         ]);
 
     $response->assertOk()
@@ -151,9 +161,12 @@ it('closes a paid stuck session normally with force close ([11.20])', function (
             'payment_status' => PaymentStatus::Paid,
         ]);
 
+    $stepUpToken = supervisorStepUpTokenFor($this, $this->kasirToken, $this->outlet, 'tables.close');
+
     withBearerToken($this, $this->kasirToken)
         ->postJson('/api/tables/'.$table->id.'/force-close', [
             'reason' => 'Kasir lupa menutup sesi',
+            'step_up_token' => $stepUpToken,
         ])
         ->assertOk()
         ->assertJsonPath('data.outcome', 'closed')
@@ -170,9 +183,12 @@ it('releases a stale table without an active session ([11.20])', function () {
         'status' => DiningTableStatus::Payment,
     ]);
 
+    $stepUpToken = supervisorStepUpTokenFor($this, $this->kasirToken, $this->outlet, 'tables.close');
+
     withBearerToken($this, $this->kasirToken)
         ->postJson('/api/tables/'.$table->id.'/force-close', [
             'reason' => 'Status meja tertinggal',
+            'step_up_token' => $stepUpToken,
         ])
         ->assertOk()
         ->assertJsonPath('data.outcome', 'released')

@@ -102,19 +102,19 @@ final class ReceiptPrinter
             ],
             'order' => [
                 'id' => $order->getKey(),
-                'code' => $order->code,
-                'notes' => $order->notes,
+                'code' => PrintSanitizer::text($order->code),
+                'notes' => PrintSanitizer::text($order->notes),
                 'opened_via' => $order->opened_via,
                 'created_at' => $order->created_at->toIso8601String(),
                 'closed_at' => $order->closed_at?->toIso8601String(),
                 'table' => [
                     'id' => $order->diningTable?->getKey(),
-                    'code' => $order->diningTable?->code,
-                    'name' => $order->diningTable?->name,
+                    'code' => PrintSanitizer::text($order->diningTable?->code),
+                    'name' => PrintSanitizer::text($order->diningTable?->name),
                 ],
                 'cashier' => $order->openedBy === null ? null : [
                     'id' => $order->openedBy->getKey(),
-                    'name' => $order->openedBy->name,
+                    'name' => PrintSanitizer::text($order->openedBy->name),
                 ],
                 'subtotal' => $order->subtotal,
                 'discount_amount' => $order->discount_amount,
@@ -144,11 +144,11 @@ final class ReceiptPrinter
                 ->sortBy('id')
                 ->map(fn (OrderItem $item): array => [
                     'id' => $item->getKey(),
-                    'menu_name' => $item->menu_name,
+                    'menu_name' => PrintSanitizer::text($item->menu_name),
                     'unit_price' => $item->unit_price,
                     'quantity' => $item->quantity,
                     'line_total' => $item->line_total,
-                    'notes' => $item->notes,
+                    'notes' => PrintSanitizer::text($item->notes),
                 ])
                 ->values()
                 ->all(),

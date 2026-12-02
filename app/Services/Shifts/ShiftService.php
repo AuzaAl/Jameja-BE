@@ -193,9 +193,11 @@ final class ShiftService
         $cashSales = (int) (clone $paidPayments)->where('method', 'cash')->sum('amount');
         $totalOrders = (int) (clone $paidPayments)->distinct()->count('order_id');
 
-        $refunds = $this->refundedBetween($shift, $start, $end);
-        $totalRefunds = (int) (clone $refunds)->sum('amount');
-        $cashRefunds = (int) (clone $refunds)->where('method', 'cash')->sum('amount');
+        $refunds = $this->refundedBetween($shift, $start, $end)->get(['id', 'method', 'amount', 'refunded_amount']);
+        $totalRefunds = (int) $refunds->sum(fn (Payment $payment): int => $payment->effectiveRefundedAmount());
+        $cashRefunds = (int) $refunds
+            ->where('method', 'cash')
+            ->sum(fn (Payment $payment): int => $payment->effectiveRefundedAmount());
 
         $expectedCash = (int) $shift->opening_cash + $cashSales - $cashRefunds;
         $difference = $shift->cash_difference;
@@ -330,7 +332,7 @@ final class ShiftService
      * @param  array<array-key, mixed>|null  $breakdown
      * @return array<int, int>|null
      */
-    private function normalizeCashBreakdown(?array $breakdown, int $countedCash): ?array
+    public function normalizeCashBreakdown(?array $breakdown, int $countedCash): ?array
     {
         if ($breakdown === null || $breakdown === []) {
             return null;

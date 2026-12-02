@@ -21,6 +21,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property string $method
  * @property PaymentStatus $status
  * @property int $amount
+ * @property int $refunded_amount
  * @property string $currency
  * @property string|null $reference
  * @property string|null $notes
@@ -50,6 +51,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
     'method',
     'status',
     'amount',
+    'refunded_amount',
     'currency',
     'reference',
     'notes',
@@ -104,6 +106,13 @@ class Payment extends Model
         return $this->belongsTo(User::class, 'recorded_by');
     }
 
+    public function effectiveRefundedAmount(): int
+    {
+        $refunded = (int) $this->refunded_amount;
+
+        return $refunded > 0 ? $refunded : (int) $this->amount;
+    }
+
     /**
      * @return array<string, string>
      */
@@ -114,6 +123,7 @@ class Payment extends Model
             'bill_split_id' => 'integer',
             'recorded_by' => 'integer',
             'amount' => 'integer',
+            'refunded_amount' => 'integer',
             'expires_at' => 'datetime',
             'paid_at' => 'datetime',
             'refunded_at' => 'datetime',

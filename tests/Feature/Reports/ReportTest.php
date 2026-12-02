@@ -299,6 +299,44 @@ it('validates report filters and enforces the reports permission', function () {
         ->assertJsonPath('data.summary.total_orders', 0);
 });
 
+it('neutralizes CSV formula prefixes and strips XML control bytes from XLSX exports', function () {
+    $evilCategory = MenuCategory::factory()->create(['name' => "=CMD|'/C calc'!A0"]);
+    $evilMenu = Menu::factory()->for($evilCategory, 'category')->create([
+        'name' => "+SUM(1+1)\x00\x0B",
+        'price' => 25_000,
+    ]);
+
+    $order = reportTestOrder($this->outlet, $this->kasir);
+    reportTestPayment($order, 25_000, 'cash', '2026-11-08 10:00:00');
+    reportTestItem($order, $evilMenu, 1);
+
+    $csv = withBearerToken($this, $this->kasirToken)
+        ->get('/api/reports/menus?from=2026-11-08&to=2026-11-08&format=csv')
+        ->assertOk();
+
+    $csvContent = (string) $csv->getContent();
+    expect($csvContent)->toContain("\"'=CMD|'/C calc'!A0\"")
+        ->and($csvContent)->toContain("'+SUM(1+1)");
+
+    $xlsx = withBearerToken($this, $this->kasirToken)
+        ->get('/api/reports/menus?from=2026-11-08&to=2026-11-08&format=xlsx')
+        ->assertOk();
+
+    $path = tempnam(sys_get_temp_dir(), 'jameja-report-safe-');
+    expect($path)->not->toBeFalse();
+    file_put_contents($path, (string) $xlsx->getContent());
+
+    $zip = new ZipArchive;
+    $zip->open($path);
+    $sheet = (string) $zip->getFromName('xl/worksheets/sheet1.xml');
+    $zip->close();
+    unlink($path);
+
+    expect($sheet)->toContain('+SUM(1+1)')
+        ->and($sheet)->not->toContain("\x00")
+        ->and($sheet)->not->toContain("\x0B");
+});
+
 function reportTestOrder(Outlet $outlet, User $openedBy, array $attributes = []): Order
 {
     $table = DiningTable::factory()->for($outlet)->create();

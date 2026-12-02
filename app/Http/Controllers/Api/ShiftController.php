@@ -2,11 +2,14 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Enums\Permission;
 use App\Enums\ShiftStatus;
 use App\Http\Resources\ShiftResource;
 use App\Models\Outlet;
 use App\Models\Shift;
 use App\Models\User;
+use App\Services\Audit\SensitiveActionLogger;
+use App\Services\Auth\SupervisorStepUp;
 use App\Services\Shifts\ShiftService;
 use App\Support\ApiResponse;
 use App\Support\OutletContext;
@@ -142,6 +145,8 @@ class ShiftController
         Shift $shift,
         OutletContext $outletContext,
         ShiftService $service,
+        SupervisorStepUp $stepUp,
+        SensitiveActionLogger $logger,
     ): JsonResponse {
         $outletId = $outletContext->id($request);
 
@@ -158,7 +163,12 @@ class ShiftController
             'cash_breakdown' => ['nullable', 'array'],
             'cash_breakdown.*' => ['integer', 'min:0', 'max:100000'],
             'closing_notes' => ['nullable', 'string', 'max:500'],
+            'step_up_token' => ['nullable', 'string', 'max:128'],
         ]);
+
+        if (! $shift->isOpen()) {
+            return ApiResponse::conflict('Shift ini sudah ditutup.');
+        }
 
         /** @var User $user */
         $user = $request->user();
@@ -168,12 +178,51 @@ class ShiftController
             ? $validated['cash_breakdown']
             : null;
 
+        // Validate cash breakdown sum before consuming a single-use supervisor step-up token.
+        $service->normalizeCashBreakdown($cashBreakdown, (int) $validated['counted_cash']);
+
+        $authorization = $stepUp->authorize(
+            $request,
+            $user,
+            $outletId,
+            Permission::PaymentsProcess->value,
+            isset($validated['step_up_token']) ? (string) $validated['step_up_token'] : null,
+        );
+
+        if (isset($authorization['error'])) {
+            return $authorization['error'];
+        }
+
+        $approval = $authorization['approval'] ?? null;
+
         $closed = $service->close(
             $shift,
             $user,
             (int) $validated['counted_cash'],
             $cashBreakdown,
             isset($validated['closing_notes']) ? (string) $validated['closing_notes'] : null,
+        );
+
+        $auditProperties = [
+            'shift_id' => $closed->getKey(),
+            'outlet_id' => $closed->outlet_id,
+            'expected_cash' => $closed->expected_cash,
+            'counted_cash' => $closed->counted_cash,
+            'cash_difference' => $closed->cash_difference,
+            'action_type' => 'close_shift',
+        ];
+
+        if ($approval !== null) {
+            $auditProperties['authorized_by_id'] = $approval['authorizer_id'];
+            $auditProperties['authorized_by_name'] = $approval['authorizer_name'];
+        }
+
+        $logger->record(
+            user: $user,
+            action: 'close_shift',
+            subject: $closed,
+            description: sprintf('User "%s" menutup shift #%d.', $user->name, $closed->getKey()),
+            properties: $auditProperties,
         );
 
         return ApiResponse::success(

@@ -148,3 +148,32 @@ it('skips the print agent when printing is disabled at job execution time', func
 
     Http::assertNothingSent();
 });
+
+it('strips ASCII C0 and DEL control characters from station ticket payloads', function () {
+    Http::fake();
+
+    $this->table->forceFill(['name' => "Meja\x1B4"])->save();
+    $order = Order::factory()->create([
+        'outlet_id' => $this->outlet->id,
+        'dining_table_id' => $this->table->id,
+        'notes' => "Antar\x1B[2JCepat\x07\nBar",
+    ]);
+
+    $item = OrderItem::factory()->create([
+        'order_id' => $order->id,
+        'menu_id' => $this->kitchenMenu->id,
+        'menu_name' => "Ayam\x1DBakar",
+        'station' => Station::Kitchen,
+        'notes' => "Pedas\x00\x7F",
+    ]);
+
+    (new PrintStationTicket($order->id, Station::Kitchen->value, [$item->id]))
+        ->handle(app(TicketPrinter::class));
+
+    Http::assertSent(function (Request $request): bool {
+        return $request['order']['notes'] === 'Antar[2JCepat Bar'
+            && $request['order']['table']['name'] === 'Meja4'
+            && $request['items'][0]['menu_name'] === 'AyamBakar'
+            && $request['items'][0]['notes'] === 'Pedas';
+    });
+});

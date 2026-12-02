@@ -10,10 +10,11 @@ use App\Services\Qr\QrContext;
 use App\Services\Tables\TableSessionService;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 
 class QrSessionController
 {
-    public function show(string $token, QrContext $context): JsonResponse
+    public function show(string $token, Request $request, QrContext $context): JsonResponse
     {
         $table = $context->findTable($token);
 
@@ -26,6 +27,10 @@ class QrSessionController
         }
 
         $session = $context->activeOrder($table);
+
+        if ($mismatch = $context->resolveSessionHeader($request, $session)) {
+            return $mismatch;
+        }
 
         if ($session !== null) {
             $session->load([
@@ -42,8 +47,12 @@ class QrSessionController
         ], 'Status sesi meja.');
     }
 
-    public function store(string $token, QrContext $context, TableSessionService $sessions): JsonResponse
-    {
+    public function store(
+        string $token,
+        Request $request,
+        QrContext $context,
+        TableSessionService $sessions,
+    ): JsonResponse {
         $table = $context->findTable($token);
 
         if ($table === null) {
@@ -55,6 +64,10 @@ class QrSessionController
         }
 
         $activeSession = $context->activeOrder($table);
+
+        if ($mismatch = $context->resolveSessionHeader($request, $activeSession)) {
+            return $mismatch;
+        }
 
         if ($activeSession !== null) {
             $activeSession->load([

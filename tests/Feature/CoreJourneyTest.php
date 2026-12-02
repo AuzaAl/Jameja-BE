@@ -71,6 +71,7 @@ it('completes the full core restaurant journey from table session open, adding i
 
     // 4. Pay order (manual payment cash)
     $paymentResponse = withBearerToken($this, $this->kasirToken)
+        ->withHeader('Idempotency-Key', 'core-journey-pay-1')
         ->postJson('/api/orders/'.$orderId.'/payments/manual', [
             'amount' => 60_000,
             'method' => 'cash',

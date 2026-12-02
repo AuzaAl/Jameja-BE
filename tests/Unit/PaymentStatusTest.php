@@ -15,8 +15,11 @@ it('allows only the documented payment status transitions ([10.5])', function ()
         ->and(PaymentStatus::Failed->canTransitionTo(PaymentStatus::Pending))->toBeTrue()
         ->and(PaymentStatus::Failed->canTransitionTo(PaymentStatus::PartiallyPaid))->toBeTrue()
         ->and(PaymentStatus::Failed->canTransitionTo(PaymentStatus::Paid))->toBeTrue()
+        ->and(PaymentStatus::Paid->canTransitionTo(PaymentStatus::PartiallyPaid))->toBeTrue()
         ->and(PaymentStatus::Paid->canTransitionTo(PaymentStatus::Refunded))->toBeTrue()
         ->and(PaymentStatus::Paid->canTransitionTo(PaymentStatus::Failed))->toBeFalse()
         ->and(PaymentStatus::Refunded->canTransitionTo(PaymentStatus::Paid))->toBeFalse()
-        ->and(PaymentStatus::PartiallyPaid->canTransitionTo(PaymentStatus::Refunded))->toBeFalse();
+        ->and(PaymentStatus::PartiallyPaid->canTransitionTo(PaymentStatus::Refunded))->toBeTrue()
+        ->and(PaymentStatus::Unpaid->canTransitionTo(PaymentStatus::Refunded))->toBeFalse()
+        ->and(PaymentStatus::Pending->canTransitionTo(PaymentStatus::Refunded))->toBeFalse();
 });

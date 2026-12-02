@@ -48,7 +48,7 @@ class RoleSeeder extends Seeder
                 PermissionEnum::KdsBarView->value,
                 PermissionEnum::KdsBarUpdate->value,
                 PermissionEnum::MenuView->value,
-                PermissionEnum::MenuManage->value,
+                PermissionEnum::MenuToggleAvailability->value,
                 PermissionEnum::ReportsView->value,
                 PermissionEnum::UsersManage->value,
                 PermissionEnum::AuditView->value,
@@ -64,6 +64,7 @@ class RoleSeeder extends Seeder
                 PermissionEnum::TablesClose->value,    // Sensitive action
                 PermissionEnum::PaymentsProcess->value,
                 PermissionEnum::MenuView->value,
+                PermissionEnum::MenuToggleAvailability->value,
                 PermissionEnum::ReportsView->value,
             ],
 
@@ -79,12 +80,14 @@ class RoleSeeder extends Seeder
                 PermissionEnum::KdsKitchenView->value,
                 PermissionEnum::KdsKitchenUpdate->value,
                 PermissionEnum::MenuView->value,
+                PermissionEnum::MenuToggleAvailability->value,
             ],
 
             RoleEnum::Bar->value => [
                 PermissionEnum::KdsBarView->value,
                 PermissionEnum::KdsBarUpdate->value,
                 PermissionEnum::MenuView->value,
+                PermissionEnum::MenuToggleAvailability->value,
             ],
         ];
 

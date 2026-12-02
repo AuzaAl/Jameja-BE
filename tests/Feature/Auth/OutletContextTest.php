@@ -106,3 +106,29 @@ it('enforces the outlet.selected middleware before outlet-scoped endpoints', fun
         ->getJson('/api/test/outlet-scoped')
         ->assertOk();
 });
+
+it('rejects stale token outlet_id after outlet deactivation or role demotion', function () {
+    $outletA = Outlet::factory()->create();
+    $outletB = Outlet::factory()->create();
+
+    $user = User::factory()->create(['outlet_id' => $outletA->id]);
+    $user->assignRole(Role::Admin->value);
+
+    $token = outletTokenFor($user, $outletB);
+
+    $user->syncRoles([Role::Kasir->value]);
+
+    withBearerToken($this, $token)
+        ->getJson('/api/orders')
+        ->assertOk()
+        ->assertJsonCount(0, 'data');
+
+    expect((int) PersonalAccessToken::query()->firstOrFail()->outlet_id)->not->toBe($outletB->id);
+
+    $outletA->forceFill(['is_active' => false])->save();
+
+    withBearerToken($this, $token)
+        ->getJson('/api/orders')
+        ->assertStatus(409)
+        ->assertJsonPath('code', 'outlet_required');
+});

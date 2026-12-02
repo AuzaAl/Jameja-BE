@@ -77,8 +77,14 @@ it('shows the customer session and bill, opens on QR, and keeps internal notes p
         ->and($open->json('data.session'))->not->toHaveKey('opened_by');
 
     $sessionId = (int) $open->json('data.session.id');
+    $sessionToken = (string) $open->json('data.session.session_token');
 
-    $this->withHeader('Idempotency-Key', 'qr-customer-add-items')
+    expect($sessionToken)->not->toBe('');
+
+    $this->withHeaders([
+        'Idempotency-Key' => 'qr-customer-add-items',
+        'X-Qr-Session' => $sessionToken,
+    ])
         ->postJson('/api/qr/'.$this->table->qr_token.'/orders/items', [
             'items' => [['menu_id' => $this->menu->id, 'quantity' => 2, 'notes' => 'Pedas']],
         ])
@@ -128,7 +134,11 @@ it('creates and displays a scoped QRIS payment from the table token', function (
         ], 201),
     ]);
 
-    $payment = $this->postJson('/api/qr/'.$this->table->qr_token.'/payments/qris')
+    $payment = $this->withHeaders([
+        'Idempotency-Key' => 'qr-customer-qris-1',
+        'X-Qr-Session' => $order->qr_session_token,
+    ])
+        ->postJson('/api/qr/'.$this->table->qr_token.'/payments/qris')
         ->assertCreated()
         ->assertJsonPath('data.order.payment_status', PaymentStatus::Pending->value)
         ->assertJsonPath('data.payment.status', PaymentStatus::Pending->value)
@@ -184,4 +194,74 @@ it('resolves an active session through any table token in the same group', funct
         ->assertOk()
         ->assertJsonPath('data.table.id', $secondTable->id)
         ->assertJsonPath('data.session.id', $order->id);
+});
+
+it('isolates stale QR sessions and supports explicit staff table QR rotation', function () {
+    $first = $this->postJson('/api/qr/'.$this->table->qr_token.'/session')
+        ->assertCreated();
+    $staleToken = (string) $first->json('data.session.session_token');
+    $firstOrder = Order::query()->latest('id')->firstOrFail();
+
+    // Missing X-Qr-Session or mismatched X-Qr-Session cannot mutate active order.
+    $this->withHeader('Idempotency-Key', 'qr-missing-session')
+        ->postJson('/api/qr/'.$this->table->qr_token.'/orders/items', [
+            'items' => [['menu_id' => $this->menu->id, 'quantity' => 1]],
+        ])
+        ->assertStatus(409)
+        ->assertJsonPath('code', 'qr_session_required');
+
+    // Close the first session and open a fresh session on the same table.
+    $firstOrder->forceFill(['status' => OrderStatus::Paid, 'closed_at' => now()])->save();
+    $this->table->forceFill(['status' => DiningTableStatus::Available])->save();
+
+    $second = $this->postJson('/api/qr/'.$this->table->qr_token.'/session')
+        ->assertCreated();
+    $activeToken = (string) $second->json('data.session.session_token');
+
+    expect($activeToken)->not->toBe('')
+        ->and($activeToken)->not->toBe($staleToken);
+
+    $this->withHeader('X-Qr-Session', $staleToken)
+        ->getJson('/api/qr/'.$this->table->qr_token.'/session')
+        ->assertStatus(409)
+        ->assertJsonPath('code', 'qr_session_mismatch');
+
+    $this->withHeaders([
+        'Idempotency-Key' => 'qr-stale-add-items',
+        'X-Qr-Session' => $staleToken,
+    ])
+        ->postJson('/api/qr/'.$this->table->qr_token.'/orders/items', [
+            'items' => [['menu_id' => $this->menu->id, 'quantity' => 1]],
+        ])
+        ->assertStatus(409)
+        ->assertJsonPath('code', 'qr_session_mismatch');
+
+    $this->withHeaders([
+        'Idempotency-Key' => 'qr-stale-qris',
+        'X-Qr-Session' => $staleToken,
+    ])
+        ->postJson('/api/qr/'.$this->table->qr_token.'/payments/qris')
+        ->assertStatus(409)
+        ->assertJsonPath('code', 'qr_session_mismatch');
+
+    // Staff manually rotating table QR invalidates previous printed token immediately.
+    $admin = \App\Models\User::factory()->create(['outlet_id' => $this->outlet->id]);
+    app(\Database\Seeders\RoleSeeder::class)->run();
+    $admin->assignRole(\App\Enums\Role::Admin->value);
+    $adminToken = outletTokenFor($admin, $this->outlet);
+    $oldQr = $this->table->qr_token;
+
+    $rotated = withBearerToken($this, $adminToken)
+        ->postJson('/api/tables/'.$this->table->id.'/qr/rotate')
+        ->assertOk()
+        ->assertJsonPath('data.table.id', $this->table->id);
+
+    $newQr = (string) $this->table->fresh()?->qr_token;
+    expect($newQr)->not->toBe($oldQr)
+        ->and((string) $rotated->json('data.qr.payload'))->toContain($newQr);
+
+    $this->getJson('/api/qr/'.$oldQr.'/session')->assertNotFound();
+    $this->withHeader('X-Qr-Session', $activeToken)
+        ->getJson('/api/qr/'.$newQr.'/session')
+        ->assertOk();
 });

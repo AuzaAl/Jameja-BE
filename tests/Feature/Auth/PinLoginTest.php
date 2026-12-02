@@ -93,14 +93,52 @@ it('verifies supervisor PIN for sensitive action authorization', function () {
 
     $token = $kasir->createToken('test', ['*'])->plainTextToken;
 
-    $this->withHeader('Authorization', 'Bearer '.$token)
-        ->postJson('/api/auth/verify-pin', ['pin' => '654321'])
-        ->assertOk()
+    $verifyResponse = $this->withHeader('Authorization', 'Bearer '.$token)
+        ->postJson('/api/auth/verify-pin', ['pin' => '654321']);
+
+    $verifyResponse->assertOk()
         ->assertJsonPath('data.authorized', true)
-        ->assertJsonPath('data.authorizer.id', $supervisor->id);
+        ->assertJsonPath('data.authorizer.id', $supervisor->id)
+        ->assertJsonPath('data.authorizer.name', $supervisor->name)
+        ->assertJsonMissingPath('data.authorizer.email');
+
+    expect($verifyResponse->json('data.step_up_token'))->toBeString()->not->toBeEmpty();
 
     $this->withHeader('Authorization', 'Bearer '.$token)
         ->postJson('/api/auth/verify-pin', ['pin' => '1234'])
         ->assertUnauthorized()
         ->assertJsonPath('code', 'invalid_pin');
+});
+
+it('locks verify-pin after repeated failures and enforces outlet selection', function () {
+    $outlet = Outlet::factory()->create();
+
+    $supervisor = User::factory()->withPin('654321')->create(['outlet_id' => $outlet->id]);
+    $supervisor->assignRole(Role::Supervisor->value);
+
+    $kasir = User::factory()->withPin('1234')->create(['outlet_id' => $outlet->id]);
+    $kasir->assignRole(Role::Kasir->value);
+
+    $kasirToken = $kasir->createToken('test', ['*'])->plainTextToken;
+
+    for ($attempt = 0; $attempt < 4; $attempt++) {
+        withBearerToken($this, $kasirToken)
+            ->postJson('/api/auth/verify-pin', ['pin' => '999999'])
+            ->assertUnauthorized()
+            ->assertJsonPath('code', 'invalid_pin');
+    }
+
+    withBearerToken($this, $kasirToken)
+        ->postJson('/api/auth/verify-pin', ['pin' => '999999'])
+        ->assertStatus(423)
+        ->assertJsonPath('code', 'pin_locked');
+
+    $admin = User::factory()->create();
+    $admin->assignRole(Role::Admin->value);
+    $adminToken = $admin->createToken('admin-no-outlet', ['*'])->plainTextToken;
+
+    withBearerToken($this, $adminToken)
+        ->postJson('/api/auth/verify-pin', ['pin' => '654321'])
+        ->assertStatus(409)
+        ->assertJsonPath('code', 'outlet_required');
 });

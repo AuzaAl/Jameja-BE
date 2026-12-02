@@ -201,6 +201,31 @@ it('resets a served order to new when new items are added ([08.2], [08.7])', fun
     Event::assertDispatched(OrderStatusChanged::class);
 });
 
+it('blocks adding items once bill splits exist on the order', function () {
+    $order = Order::factory()->newOrder()->create([
+        'outlet_id' => $this->outlet->id,
+        'dining_table_id' => $this->table->id,
+        'opened_by' => $this->kasir->id,
+        'subtotal' => 40_000,
+        'total_amount' => 40_000,
+    ]);
+
+    withBearerToken($this, $this->kasirToken)
+        ->withHeader('Idempotency-Key', 'add-items-split-setup')
+        ->postJson('/api/orders/'.$order->id.'/bill-splits', [
+            'type' => 'person',
+            'person_count' => 2,
+        ])
+        ->assertCreated();
+
+    withBearerToken($this, $this->kasirToken)
+        ->withHeader('Idempotency-Key', 'add-items-after-split')
+        ->postJson('/api/orders/'.$order->id.'/items', [
+            'items' => [['menu_id' => $this->kitchenMenu->id, 'quantity' => 1]],
+        ])
+        ->assertStatus(409);
+});
+
 it('moves an order through new, preparing, ready, and served with table status sync ([08.7], [08.8])', function () {
     $order = Order::factory()->newOrder()->create([
         'outlet_id' => $this->outlet->id,
@@ -328,8 +353,18 @@ it('cancels an order, frees the table, and writes who, when, and why to Activity
         ->assertCreated()
         ->json('data.order.id');
 
+    withBearerToken($this, $this->kasirToken)
+        ->postJson('/api/orders/'.$orderId.'/cancel', ['reason' => 'Tamu membatalkan pesanan'])
+        ->assertForbidden()
+        ->assertJsonPath('code', 'supervisor_pin_required');
+
+    $stepUpToken = supervisorStepUpTokenFor($this, $this->kasirToken, $this->outlet, 'orders.cancel');
+
     $response = withBearerToken($this, $this->kasirToken)
-        ->postJson('/api/orders/'.$orderId.'/cancel', ['reason' => 'Tamu membatalkan pesanan']);
+        ->postJson('/api/orders/'.$orderId.'/cancel', [
+            'reason' => 'Tamu membatalkan pesanan',
+            'step_up_token' => $stepUpToken,
+        ]);
 
     $response->assertOk()
         ->assertJsonPath('data.order.status', OrderStatus::Cancelled->value)
@@ -392,10 +427,15 @@ it('creates QR orders and appends QR items into the same session, respecting aut
         ->assertJsonPath('data.order.status', OrderStatus::New->value);
 
     $orderId = (int) $response->json('data.order.id');
+    $sessionToken = (string) $response->json('data.order.session_token');
 
-    expect(Order::query()->findOrFail($orderId)->opened_by)->toBeNull();
+    expect(Order::query()->findOrFail($orderId)->opened_by)->toBeNull()
+        ->and($sessionToken)->not->toBe('');
 
-    $this->withHeader('Idempotency-Key', 'qr-add-1')
+    $this->withHeaders([
+        'Idempotency-Key' => 'qr-add-1',
+        'X-Qr-Session' => $sessionToken,
+    ])
         ->postJson('/api/qr/'.$this->table->qr_token.'/orders/items', [
             'items' => [['menu_id' => $this->barMenu->id, 'quantity' => 2]],
         ])
@@ -403,4 +443,50 @@ it('creates QR orders and appends QR items into the same session, respecting aut
         ->assertJsonPath('data.order.id', $orderId)
         ->assertJsonPath('data.order.total_amount', 41_000)
         ->assertJsonCount(2, 'data.order.items');
+});
+
+it('scopes KDS status update responses and omits financials from OrderStatusChanged broadcasts', function () {
+    $order = Order::factory()->newOrder()->create([
+        'outlet_id' => $this->outlet->id,
+        'dining_table_id' => $this->table->id,
+        'subtotal' => 45_000,
+        'total_amount' => 45_000,
+    ]);
+
+    OrderItem::factory()->create([
+        'order_id' => $order->id,
+        'menu_id' => $this->kitchenMenu->id,
+        'menu_name' => $this->kitchenMenu->name,
+        'unit_price' => 25_000,
+        'quantity' => 1,
+        'line_total' => 25_000,
+        'station' => Station::Kitchen,
+    ]);
+
+    OrderItem::factory()->create([
+        'order_id' => $order->id,
+        'menu_id' => $this->barMenu->id,
+        'menu_name' => $this->barMenu->name,
+        'unit_price' => 20_000,
+        'quantity' => 1,
+        'line_total' => 20_000,
+        'station' => Station::Bar,
+    ]);
+
+    $this->table->update(['status' => DiningTableStatus::Ordering]);
+
+    $response = withBearerToken($this, $this->kitchenToken)
+        ->patchJson('/api/orders/'.$order->id.'/status', ['status' => OrderStatus::Preparing->value])
+        ->assertOk()
+        ->assertJsonCount(1, 'data.order.items')
+        ->assertJsonPath('data.order.items.0.station', Station::Kitchen->value);
+
+    Event::assertDispatched(OrderStatusChanged::class, function (OrderStatusChanged $event): bool {
+        $payload = $event->broadcastWith();
+
+        return isset($payload['order']['status'])
+            && ! array_key_exists('items', $payload['order'])
+            && ! array_key_exists('total_amount', $payload['order'])
+            && ! array_key_exists('subtotal', $payload['order']);
+    });
 });

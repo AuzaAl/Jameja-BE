@@ -123,11 +123,17 @@ final class SensitiveOrderActionService
     }
 
     /**
+     * @param  array{authorizer_id: int, authorizer_name: string}|null  $authorizer
      * @return array{order: Order, activity: Activity}
      */
-    public function applyDiscount(Order $order, User $user, int $discountAmount, string $reason): array
-    {
-        return DB::transaction(function () use ($order, $user, $discountAmount, $reason): array {
+    public function applyDiscount(
+        Order $order,
+        User $user,
+        int $discountAmount,
+        string $reason,
+        ?array $authorizer = null,
+    ): array {
+        return DB::transaction(function () use ($order, $user, $discountAmount, $reason, $authorizer): array {
             /** @var Order $lockedOrder */
             $lockedOrder = Order::query()
                 ->whereKey($order->getKey())
@@ -154,24 +160,31 @@ final class SensitiveOrderActionService
             $lockedOrder->recalculate();
             $lockedOrder->save();
 
+            $properties = [
+                'order_id' => $lockedOrder->getKey(),
+                'order_code' => $lockedOrder->code,
+                'outlet_id' => $lockedOrder->outlet_id,
+                'discount_amount' => $discountAmount,
+                'previous_discount_amount' => $previousDiscount,
+                'reason' => $reason,
+                'subtotal' => $lockedOrder->subtotal,
+                'total_amount' => $lockedOrder->total_amount,
+                'discounted_by' => $user->getKey(),
+                'discounted_at' => now()->toIso8601String(),
+                'action_type' => 'discount',
+            ];
+
+            if ($authorizer !== null) {
+                $properties['authorized_by_id'] = $authorizer['authorizer_id'];
+                $properties['authorized_by_name'] = $authorizer['authorizer_name'];
+            }
+
             $activity = $this->logger->record(
                 user: $user,
                 action: 'discount',
                 subject: $lockedOrder,
                 description: sprintf('User "%s" memberikan diskon sebesar Rp %s pada order #%s. Alasan: %s', $user->name, number_format($discountAmount, 0, ',', '.'), $lockedOrder->code, $reason),
-                properties: [
-                    'order_id' => $lockedOrder->getKey(),
-                    'order_code' => $lockedOrder->code,
-                    'outlet_id' => $lockedOrder->outlet_id,
-                    'discount_amount' => $discountAmount,
-                    'previous_discount_amount' => $previousDiscount,
-                    'reason' => $reason,
-                    'subtotal' => $lockedOrder->subtotal,
-                    'total_amount' => $lockedOrder->total_amount,
-                    'discounted_by' => $user->getKey(),
-                    'discounted_at' => now()->toIso8601String(),
-                    'action_type' => 'discount',
-                ],
+                properties: $properties,
             );
 
             return [

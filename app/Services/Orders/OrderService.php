@@ -157,8 +157,13 @@ final class OrderService
                 abort(Response::HTTP_CONFLICT, 'Pesanan sudah menerima pembayaran sebagian dan tidak dapat ditambah item.');
             }
 
-            if ($lockedOrder->payment_status === PaymentStatus::Pending) {
+            if ($lockedOrder->payment_status === PaymentStatus::Pending
+                || $lockedOrder->payments()->where('status', PaymentStatus::Pending->value)->exists()) {
                 abort(Response::HTTP_CONFLICT, 'Pembayaran sedang diproses. Selesaikan atau tunggu pembayaran sebelum menambah item.');
+            }
+
+            if ($lockedOrder->billSplits()->exists()) {
+                abort(Response::HTTP_CONFLICT, 'Pesanan yang memiliki pembagian tagihan tidak dapat ditambah item. Hapus split bill terlebih dahulu.');
             }
 
             $createdItems = $this->createItems($lockedOrder, $items);

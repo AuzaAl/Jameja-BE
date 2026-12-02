@@ -4,6 +4,7 @@ namespace App\Support;
 
 use App\Enums\Role;
 use App\Models\Outlet;
+use App\Models\User;
 use Illuminate\Http\Request;
 use Laravel\Sanctum\PersonalAccessToken;
 
@@ -19,13 +20,25 @@ final class OutletContext
 
     public function id(Request $request): ?int
     {
+        $user = $request->user();
+
+        if ($user === null || ! $user->is_active) {
+            return null;
+        }
+
         $token = $this->accessToken($request);
 
         if ($token !== null) {
             $outletId = $token->getAttribute('outlet_id');
 
             if ($outletId !== null) {
-                return (int) $outletId;
+                $id = (int) $outletId;
+
+                if ($this->isAccessibleActiveOutlet($user, $id)) {
+                    return $id;
+                }
+
+                $token->forceFill(['outlet_id' => null])->save();
             }
         }
 
@@ -33,17 +46,37 @@ final class OutletContext
             $outletId = $request->session()->get(self::SESSION_KEY);
 
             if ($outletId !== null) {
-                return (int) $outletId;
+                $id = (int) $outletId;
+
+                if ($this->isAccessibleActiveOutlet($user, $id)) {
+                    return $id;
+                }
+
+                $request->session()->forget(self::SESSION_KEY);
             }
         }
 
-        $user = $request->user();
+        if (! $user->hasRole(Role::Admin->value) && $user->outlet_id !== null) {
+            $assignedId = (int) $user->outlet_id;
 
-        if ($user !== null && ! $user->hasRole(Role::Admin->value) && $user->outlet_id !== null) {
-            return (int) $user->outlet_id;
+            if ($this->isAccessibleActiveOutlet($user, $assignedId)) {
+                return $assignedId;
+            }
         }
 
         return null;
+    }
+
+    private function isAccessibleActiveOutlet(User $user, int $outletId): bool
+    {
+        if (! $user->canAccessOutlet($outletId)) {
+            return false;
+        }
+
+        return Outlet::query()
+            ->whereKey($outletId)
+            ->where('is_active', true)
+            ->exists();
     }
 
     public function outlet(Request $request): ?Outlet

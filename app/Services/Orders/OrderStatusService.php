@@ -218,10 +218,15 @@ final class OrderStatusService
     }
 
     /**
+     * @param  array{authorizer_id: int, authorizer_name: string}|null  $authorizer
      * @return array{order: Order, activity_id: int}
      */
-    public function cancel(Order $order, User $cancelledBy, string $reason): array
-    {
+    public function cancel(
+        Order $order,
+        User $cancelledBy,
+        string $reason,
+        ?array $authorizer = null,
+    ): array {
         if (
             $order->status->canBeCancelled()
             && $order->payment_status !== PaymentStatus::Paid
@@ -338,10 +343,17 @@ final class OrderStatusService
         /** @var Order $cancelledOrder */
         $cancelledOrder = $result['order'];
 
-        $activity = $this->activityLogger->recordOrderCancel($cancelledBy, $cancelledOrder, $reason, [
+        $cancelProperties = [
             'previous_status' => $result['previous_order_status']->value,
             'total_amount' => $cancelledOrder->total_amount,
-        ]);
+        ];
+
+        if ($authorizer !== null) {
+            $cancelProperties['authorized_by_id'] = $authorizer['authorizer_id'];
+            $cancelProperties['authorized_by_name'] = $authorizer['authorizer_name'];
+        }
+
+        $activity = $this->activityLogger->recordOrderCancel($cancelledBy, $cancelledOrder, $reason, $cancelProperties);
 
         event(new OrderStatusChanged($cancelledOrder, $result['previous_order_status']));
 

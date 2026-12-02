@@ -50,6 +50,11 @@ class TableQrService
             return $table->qr_token;
         }
 
+        return $this->rotate($table);
+    }
+
+    public function rotate(DiningTable $table): string
+    {
         $token = Str::uuid()->toString();
         $table->forceFill(['qr_token' => $token])->save();
 

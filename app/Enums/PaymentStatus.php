@@ -65,9 +65,9 @@ enum PaymentStatus: string
         return match ($this) {
             self::Unpaid => [self::Pending, self::PartiallyPaid, self::Paid],
             self::Pending => [self::PartiallyPaid, self::Paid, self::Failed],
-            self::PartiallyPaid => [self::Pending, self::Paid, self::Failed],
+            self::PartiallyPaid => [self::Pending, self::Paid, self::Failed, self::Refunded],
             self::Failed => [self::Pending, self::PartiallyPaid, self::Paid],
-            self::Paid => [self::Refunded],
+            self::Paid => [self::PartiallyPaid, self::Refunded],
             self::Refunded => [],
         };
     }

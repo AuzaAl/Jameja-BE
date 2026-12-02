@@ -50,29 +50,35 @@ it('seeds all 6 roles and granular permissions ([05.15], [05.16])', function () 
         ->and($adminUser->can(PermissionEnum::TablesClose->value))->toBeTrue()
         ->and($adminUser->can(PermissionEnum::AuditView->value))->toBeTrue();
 
-    // Supervisor has operational + master manage permissions, but NOT outlets.manage
+    // Supervisor has operational + staff/table manage permissions, stock toggle, but NOT menu catalog or outlets.manage
     expect($supervisorUser->can(PermissionEnum::OrdersVoid->value))->toBeTrue()
-        ->and($supervisorUser->can(PermissionEnum::MenuManage->value))->toBeTrue()
+        ->and($supervisorUser->can(PermissionEnum::MenuToggleAvailability->value))->toBeTrue()
+        ->and($supervisorUser->can(PermissionEnum::MenuManage->value))->toBeFalse()
         ->and($supervisorUser->can(PermissionEnum::TablesManage->value))->toBeTrue()
         ->and($supervisorUser->can(PermissionEnum::UsersManage->value))->toBeTrue()
         ->and($supervisorUser->can(PermissionEnum::OutletsManage->value))->toBeFalse();
 
-    // Kasir has discount and table close, but NOT void or audit view
+    // Kasir has discount, table close, and menu availability toggle, but NOT void, audit, or menu catalog manage
     expect($kasirUser->can(PermissionEnum::OrdersDiscount->value))->toBeTrue()
         ->and($kasirUser->can(PermissionEnum::TablesClose->value))->toBeTrue()
+        ->and($kasirUser->can(PermissionEnum::MenuToggleAvailability->value))->toBeTrue()
+        ->and($kasirUser->can(PermissionEnum::MenuManage->value))->toBeFalse()
         ->and($kasirUser->can(PermissionEnum::OrdersVoid->value))->toBeFalse()
         ->and($kasirUser->can(PermissionEnum::AuditView->value))->toBeFalse();
 
-    // Waiter has ordering view/create, but NO sensitive actions
+    // Waiter has ordering view/create, but NO sensitive actions or menu availability toggle
     expect($waiterUser->can(PermissionEnum::OrdersCreate->value))->toBeTrue()
         ->and($waiterUser->can(PermissionEnum::OrdersDiscount->value))->toBeFalse()
         ->and($waiterUser->can(PermissionEnum::TablesClose->value))->toBeFalse()
-        ->and($waiterUser->can(PermissionEnum::OrdersVoid->value))->toBeFalse();
+        ->and($waiterUser->can(PermissionEnum::OrdersVoid->value))->toBeFalse()
+        ->and($waiterUser->can(PermissionEnum::MenuToggleAvailability->value))->toBeFalse();
 
-    // Kitchen & Bar
+    // Kitchen & Bar can toggle stock availability, not global catalog management
     expect($kitchenUser->can(PermissionEnum::KdsKitchenView->value))->toBeTrue()
+        ->and($kitchenUser->can(PermissionEnum::MenuToggleAvailability->value))->toBeTrue()
         ->and($kitchenUser->can(PermissionEnum::OrdersCreate->value))->toBeFalse()
         ->and($barUser->can(PermissionEnum::KdsBarView->value))->toBeTrue()
+        ->and($barUser->can(PermissionEnum::MenuToggleAvailability->value))->toBeTrue()
         ->and($barUser->can(PermissionEnum::KdsKitchenView->value))->toBeFalse();
 });
 
@@ -183,12 +189,25 @@ it('allows admin and kasir to apply discounts and blocks waiter ([05.17])', func
         ])
         ->assertForbidden();
 
-    // Kasir is allowed to apply discount
+    // Kasir without supervisor step-up is blocked from discounts exceeding 15%
+    withStaffToken($this, $kasirToken)
+        ->postJson('/api/actions/discount', [
+            'order_id' => $order->id,
+            'discount_amount' => 10000,
+            'reason' => 'Promo member VIP',
+        ])
+        ->assertForbidden()
+        ->assertJsonPath('code', 'supervisor_pin_required');
+
+    // Kasir with verified supervisor step-up token can apply >15% discount
+    $stepUpToken = supervisorStepUpTokenFor($this, $kasirToken, $outlet, PermissionEnum::OrdersDiscount->value);
+
     $response = withStaffToken($this, $kasirToken)
         ->postJson('/api/actions/discount', [
             'order_id' => $order->id,
             'discount_amount' => 10000,
             'reason' => 'Promo member VIP',
+            'step_up_token' => $stepUpToken,
         ]);
 
     $response->assertOk()

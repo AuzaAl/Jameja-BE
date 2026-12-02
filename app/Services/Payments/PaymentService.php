@@ -636,6 +636,10 @@ final class PaymentService
     ): bool {
         $target = $notification->status;
 
+        if ($target === PaymentStatus::PartiallyPaid) {
+            return $this->applyPartialRefundNotification($order, $payment, $notification);
+        }
+
         if ($payment->status === $target) {
             return false;
         }
@@ -648,11 +652,16 @@ final class PaymentService
             return false;
         }
 
+        $refundDelta = $target === PaymentStatus::Refunded
+            ? max(0, (int) $payment->amount - (int) $payment->refunded_amount)
+            : 0;
+
         $attributes = ['status' => $target];
 
         if ($target === PaymentStatus::Paid) {
             $attributes['paid_at'] = $notification->paidAt ?? now();
             $attributes['refunded_at'] = null;
+            $attributes['refunded_amount'] = 0;
             $attributes['failed_at'] = null;
             $attributes['failure_reason'] = null;
             $attributes['provider_transaction_id'] = $payment->provider_transaction_id
@@ -660,7 +669,8 @@ final class PaymentService
         }
 
         if ($target === PaymentStatus::Refunded) {
-            $attributes['refunded_at'] = now();
+            $attributes['refunded_amount'] = (int) $payment->amount;
+            $attributes['refunded_at'] = $payment->refunded_at ?? now();
         }
 
         if ($target === PaymentStatus::Failed) {
@@ -672,7 +682,7 @@ final class PaymentService
 
         match ($target) {
             PaymentStatus::Paid => $this->applySettledPayment($order, $payment),
-            PaymentStatus::Refunded => $this->applyRefundedPayment($order, $payment),
+            PaymentStatus::Refunded => $this->applyRefundDelta($order, $payment, $refundDelta),
             PaymentStatus::Failed => $this->applyStatus(
                 $order,
                 $this->statusAfterFailedPayment($order),
@@ -680,6 +690,40 @@ final class PaymentService
             ),
             default => $this->applyStatus($order, $target, $payment),
         };
+
+        return true;
+    }
+
+    private function applyPartialRefundNotification(
+        Order $order,
+        Payment $payment,
+        PaymentNotification $notification,
+    ): bool {
+        if ($payment->status !== PaymentStatus::Paid && $payment->status !== PaymentStatus::PartiallyPaid) {
+            return false;
+        }
+
+        $targetRefunded = min(
+            (int) $payment->amount,
+            max((int) $payment->refunded_amount, $notification->refundedAmount),
+        );
+        $refundDelta = max(0, $targetRefunded - (int) $payment->refunded_amount);
+
+        if ($refundDelta <= 0 && $payment->status === PaymentStatus::PartiallyPaid) {
+            return false;
+        }
+
+        $targetPaymentStatus = $targetRefunded >= (int) $payment->amount
+            ? PaymentStatus::Refunded
+            : PaymentStatus::PartiallyPaid;
+
+        $payment->forceFill([
+            'status' => $targetPaymentStatus,
+            'refunded_amount' => $targetRefunded,
+            'refunded_at' => $payment->refunded_at ?? now(),
+        ])->save();
+
+        $this->applyRefundDelta($order, $payment, $refundDelta);
 
         return true;
     }
@@ -770,8 +814,12 @@ final class PaymentService
         $this->applyStatus($order, $this->statusForPaidAmount($order), $payment);
     }
 
-    private function applyRefundedPayment(Order $order, Payment $payment): void
+    private function applyRefundDelta(Order $order, Payment $payment, int $refundDelta): void
     {
+        if ($refundDelta <= 0) {
+            return;
+        }
+
         if ($payment->bill_split_id !== null) {
             /** @var BillSplit|null $split */
             $split = BillSplit::query()
@@ -781,13 +829,13 @@ final class PaymentService
 
             if ($split !== null) {
                 $split->forceFill([
-                    'paid_amount' => max(0, (int) $split->paid_amount - (int) $payment->amount),
+                    'paid_amount' => max(0, (int) $split->paid_amount - $refundDelta),
                 ])->save();
             }
         }
 
         $order->forceFill([
-            'paid_amount' => max(0, (int) $order->paid_amount - (int) $payment->amount),
+            'paid_amount' => max(0, (int) $order->paid_amount - $refundDelta),
         ])->save();
 
         $target = (int) $order->paid_amount <= 0

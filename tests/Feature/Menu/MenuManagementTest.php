@@ -214,3 +214,49 @@ it('rejects non-image menu photo uploads and removes photos with the menu ([06.3
 
     Storage::disk('s3')->assertMissing($path);
 });
+
+it('blocks supervisor from editing global catalog/prices while letting staff toggle stock availability', function () {
+    $category = MenuCategory::factory()->create();
+    $menu = Menu::factory()->for($category, 'category')->create([
+        'price' => 25_000,
+        'is_available' => true,
+    ]);
+
+    $supervisor = User::factory()->create();
+    $supervisor->assignRole(RoleEnum::Supervisor->value);
+    $supervisorToken = $supervisor->createToken('test')->plainTextToken;
+
+    $kasir = User::factory()->create();
+    $kasir->assignRole(RoleEnum::Kasir->value);
+    $kasirToken = $kasir->createToken('test')->plainTextToken;
+
+    withMenuToken($this, $supervisorToken)
+        ->postJson('/api/menus', [
+            'menu_category_id' => $category->id,
+            'name' => 'GlobalTamper',
+            'price' => 1000,
+        ])
+        ->assertForbidden();
+
+    withMenuToken($this, $supervisorToken)
+        ->patchJson('/api/menus/'.$menu->id, ['price' => 1000])
+        ->assertForbidden();
+
+    withMenuToken($this, $supervisorToken)
+        ->deleteJson('/api/menus/'.$menu->id)
+        ->assertForbidden();
+
+    withMenuToken($this, $this->waiterToken)
+        ->patchJson('/api/menus/'.$menu->id.'/availability', ['is_available' => false])
+        ->assertForbidden();
+
+    withMenuToken($this, $supervisorToken)
+        ->patchJson('/api/menus/'.$menu->id.'/availability', ['is_available' => false])
+        ->assertOk()
+        ->assertJsonPath('data.is_available', false);
+
+    withMenuToken($this, $kasirToken)
+        ->patchJson('/api/menus/'.$menu->id.'/availability', ['is_available' => true])
+        ->assertOk()
+        ->assertJsonPath('data.is_available', true);
+});

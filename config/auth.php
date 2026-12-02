@@ -130,6 +130,11 @@ return [
         'lock_minutes' => (int) env('AUTH_PIN_LOCK_MINUTES', 5),
     ],
 
+    'step_up' => [
+        'ttl_seconds' => (int) env('AUTH_STEP_UP_TTL_SECONDS', 300),
+        'discount_percent_threshold' => (int) env('AUTH_STEP_UP_DISCOUNT_PERCENT', 15),
+    ],
+
     'session_lock_minutes' => (int) env('AUTH_SESSION_LOCK_MINUTES', 15),
 
 ];

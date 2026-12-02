@@ -126,6 +126,16 @@ it('closes a shift, reconciles physical cash, and reports the shift summary ([11
 
     $this->travelTo('2026-11-09 09:00:00');
 
+    withBearerToken($this, $this->kasirToken)
+        ->postJson('/api/shifts/'.$shiftId.'/close', [
+            'counted_cash' => 595_000,
+            'closing_notes' => 'Tanpa supervisor PIN',
+        ])
+        ->assertForbidden()
+        ->assertJsonPath('code', 'supervisor_pin_required');
+
+    $stepUpToken = supervisorStepUpTokenFor($this, $this->kasirToken, $this->outlet, 'payments.process');
+
     $closeResponse = withBearerToken($this, $this->kasirToken)
         ->postJson('/api/shifts/'.$shiftId.'/close', [
             'counted_cash' => 595_000,
@@ -136,6 +146,7 @@ it('closes a shift, reconciles physical cash, and reports the shift summary ([11
                 5_000 => 1,
             ],
             'closing_notes' => 'Kurang Rp5.000 saat hitung fisik',
+            'step_up_token' => $stepUpToken,
         ]);
 
     $closeResponse->assertOk()
@@ -217,8 +228,13 @@ it('subtracts cash refunds from the expected cash drawer ([11.12])', function ()
 
     $this->travelTo('2026-11-09 09:00:00');
 
+    $stepUpToken = supervisorStepUpTokenFor($this, $this->kasirToken, $this->outlet, 'payments.process');
+
     withBearerToken($this, $this->kasirToken)
-        ->postJson('/api/shifts/'.$shiftId.'/close', ['counted_cash' => 300_000])
+        ->postJson('/api/shifts/'.$shiftId.'/close', [
+            'counted_cash' => 300_000,
+            'step_up_token' => $stepUpToken,
+        ])
         ->assertOk()
         ->assertJsonPath('data.total_sales', 100_000)
         ->assertJsonPath('data.cash_sales', 100_000)

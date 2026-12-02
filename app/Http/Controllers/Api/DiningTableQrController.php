@@ -31,7 +31,46 @@ class DiningTableQrController
 
         $table->load('area');
 
-        return ApiResponse::success([
+        return ApiResponse::success(
+            $this->qrResponsePayload($table, $qrService),
+            'QR meja berhasil dibuat.',
+        );
+    }
+
+    public function rotate(
+        Request $request,
+        DiningTable $table,
+        OutletContext $outletContext,
+        TableQrService $qrService,
+    ): JsonResponse {
+        $outletId = $outletContext->id($request);
+
+        if ($outletId === null) {
+            return ApiResponse::conflict('Pilih outlet terlebih dahulu untuk melanjutkan.');
+        }
+
+        if ((int) $table->outlet_id !== $outletId) {
+            return ApiResponse::notFound('Meja tidak ditemukan pada outlet aktif.');
+        }
+
+        $qrService->rotate($table);
+        $table->refresh()->load('area');
+
+        return ApiResponse::success(
+            $this->qrResponsePayload($table, $qrService),
+            'Token QR meja berhasil diputar.',
+        );
+    }
+
+    /**
+     * @return array{
+     *     table: DiningTableResource,
+     *     qr: array{payload: string, svg: string, download_url: string, file_name: string}
+     * }
+     */
+    private function qrResponsePayload(DiningTable $table, TableQrService $qrService): array
+    {
+        return [
             'table' => new DiningTableResource($table),
             'qr' => [
                 'payload' => $qrService->payload($table),
@@ -39,7 +78,7 @@ class DiningTableQrController
                 'download_url' => url('/api/tables/'.$table->id.'/qr.svg'),
                 'file_name' => $qrService->fileName($table),
             ],
-        ], 'QR meja berhasil dibuat.');
+        ];
     }
 
     public function download(

@@ -4,7 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Enums\ServiceRequestType;
 use App\Http\Resources\ServiceRequestResource;
-use App\Models\DiningTable;
+use App\Services\Qr\QrContext;
 use App\Services\ServiceRequests\ServiceRequestService;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
@@ -16,28 +16,35 @@ class QrServiceRequestController
         string $token,
         Request $request,
         ServiceRequestService $service,
+        QrContext $context,
     ): JsonResponse {
-        return $this->create($token, $request, $service, ServiceRequestType::CallWaiter);
+        return $this->create($token, $request, $service, $context, ServiceRequestType::CallWaiter);
     }
 
     public function requestBill(
         string $token,
         Request $request,
         ServiceRequestService $service,
+        QrContext $context,
     ): JsonResponse {
-        return $this->create($token, $request, $service, ServiceRequestType::RequestBill);
+        return $this->create($token, $request, $service, $context, ServiceRequestType::RequestBill);
     }
 
     private function create(
         string $token,
         Request $request,
         ServiceRequestService $service,
+        QrContext $context,
         ServiceRequestType $type,
     ): JsonResponse {
-        $table = $this->findTable($token);
+        $table = $context->findTable($token);
 
         if ($table === null) {
             return ApiResponse::notFound('QR meja tidak ditemukan.');
+        }
+
+        if ($mismatch = $context->resolveSessionHeader($request, $context->activeOrder($table))) {
+            return $mismatch;
         }
 
         $validated = $request->validate([
@@ -62,15 +69,5 @@ class QrServiceRequestController
         return $result['duplicate']
             ? ApiResponse::success($data, $message)
             : ApiResponse::created($data, $message);
-    }
-
-    private function findTable(string $token): ?DiningTable
-    {
-        /** @var DiningTable|null $table */
-        $table = DiningTable::query()
-            ->where('qr_token', $token)
-            ->first();
-
-        return $table;
     }
 }

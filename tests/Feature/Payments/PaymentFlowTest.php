@@ -84,6 +84,7 @@ it('creates a reusable dynamic QRIS payment through Midtrans ([10.1], [10.2])', 
     ]);
 
     $response = withBearerToken($this, $this->kasirToken)
+        ->withHeader('Idempotency-Key', 'qris-flow-1')
         ->postJson('/api/orders/'.$this->order->id.'/payments/qris');
 
     $response->assertCreated()
@@ -102,6 +103,7 @@ it('creates a reusable dynamic QRIS payment through Midtrans ([10.1], [10.2])', 
         ->and($this->order->fresh()?->payment_status)->toBe(PaymentStatus::Pending);
 
     $replay = withBearerToken($this, $this->kasirToken)
+        ->withHeader('Idempotency-Key', 'qris-flow-2')
         ->postJson('/api/orders/'.$this->order->id.'/payments/qris');
 
     $replay->assertCreated()
@@ -129,10 +131,12 @@ it('enforces payment permissions and outlet scoping ([10.2])', function () {
         ->create(['total_amount' => 50_000]);
 
     withBearerToken($this, $this->waiterToken)
+        ->withHeader('Idempotency-Key', 'qris-scope-1')
         ->postJson('/api/orders/'.$this->order->id.'/payments/qris')
         ->assertForbidden();
 
     withBearerToken($this, $this->kasirToken)
+        ->withHeader('Idempotency-Key', 'qris-scope-2')
         ->postJson('/api/orders/'.$otherOrder->id.'/payments/qris')
         ->assertNotFound();
 
@@ -202,6 +206,7 @@ it('reconciles and cancels an expired QRIS before creating a replacement ([10.5]
     ]);
 
     withBearerToken($this, $this->kasirToken)
+        ->withHeader('Idempotency-Key', 'qris-replace-expired-1')
         ->postJson('/api/orders/'.$this->order->id.'/payments/qris')
         ->assertCreated()
         ->assertJsonPath('data.payment.status', PaymentStatus::Pending->value)
@@ -244,6 +249,7 @@ it('does not replace an expired QRIS that has already been paid ([10.5])', funct
     ]);
 
     withBearerToken($this, $this->kasirToken)
+        ->withHeader('Idempotency-Key', 'qris-replace-expired-1')
         ->postJson('/api/orders/'.$this->order->id.'/payments/qris')
         ->assertStatus(409);
 
@@ -273,6 +279,7 @@ it('fails closed when an expired QRIS cannot be reconciled ([10.5])', function (
     ]);
 
     withBearerToken($this, $this->kasirToken)
+        ->withHeader('Idempotency-Key', 'qris-replace-expired-1')
         ->postJson('/api/orders/'.$this->order->id.'/payments/qris')
         ->assertStatus(502)
         ->assertJsonPath('code', 'payment_gateway_error');
@@ -313,8 +320,13 @@ it('cancels a pending QRIS before cancelling the order ([10.5])', function () {
         ]),
     ]);
 
+    $stepUpToken = supervisorStepUpTokenFor($this, $this->kasirToken, $this->outlet, 'orders.cancel');
+
     withBearerToken($this, $this->kasirToken)
-        ->postJson('/api/orders/'.$this->order->id.'/cancel', ['reason' => 'Tamu membatalkan pesanan'])
+        ->postJson('/api/orders/'.$this->order->id.'/cancel', [
+            'reason' => 'Tamu membatalkan pesanan',
+            'step_up_token' => $stepUpToken,
+        ])
         ->assertOk()
         ->assertJsonPath('data.order.status', OrderStatus::Cancelled->value);
 
@@ -351,8 +363,13 @@ it('blocks order cancellation when the pending QRIS cannot be cancelled ([10.5])
         ], 500),
     ]);
 
+    $stepUpToken = supervisorStepUpTokenFor($this, $this->kasirToken, $this->outlet, 'orders.cancel');
+
     withBearerToken($this, $this->kasirToken)
-        ->postJson('/api/orders/'.$this->order->id.'/cancel', ['reason' => 'Tamu membatalkan pesanan'])
+        ->postJson('/api/orders/'.$this->order->id.'/cancel', [
+            'reason' => 'Tamu membatalkan pesanan',
+            'step_up_token' => $stepUpToken,
+        ])
         ->assertStatus(502)
         ->assertJsonPath('code', 'payment_gateway_error');
 
@@ -383,8 +400,13 @@ it('blocks order cancellation when reconciliation reveals the QRIS was paid ([10
         ]),
     ]);
 
+    $stepUpToken = supervisorStepUpTokenFor($this, $this->kasirToken, $this->outlet, 'orders.cancel');
+
     withBearerToken($this, $this->kasirToken)
-        ->postJson('/api/orders/'.$this->order->id.'/cancel', ['reason' => 'Tamu membatalkan pesanan'])
+        ->postJson('/api/orders/'.$this->order->id.'/cancel', [
+            'reason' => 'Tamu membatalkan pesanan',
+            'step_up_token' => $stepUpToken,
+        ])
         ->assertStatus(409);
 
     expect($payment->fresh()?->status)->toBe(PaymentStatus::Paid)
@@ -416,6 +438,7 @@ it('refunds a paid order fully through Midtrans and records the audit trail', fu
     ]);
 
     withBearerToken($this, $this->adminToken)
+        ->withHeader('Idempotency-Key', 'refund-flow-1')
         ->postJson('/api/orders/'.$this->order->id.'/payments/refund', [
             'reason' => 'Pelanggan membatalkan setelah pembayaran',
         ])
@@ -475,10 +498,12 @@ it('blocks refunds unless the order is paid and the user has refund permission',
     Http::fake();
 
     withBearerToken($this, $this->kasirToken)
+        ->withHeader('Idempotency-Key', 'refund-deny-kasir')
         ->postJson('/api/orders/'.$this->order->id.'/payments/refund', ['reason' => 'Salah input'])
         ->assertForbidden();
 
     withBearerToken($this, $this->adminToken)
+        ->withHeader('Idempotency-Key', 'refund-unpaid-order')
         ->postJson('/api/orders/'.$this->order->id.'/payments/refund', ['reason' => 'Salah input'])
         ->assertStatus(409);
 
@@ -505,6 +530,7 @@ it('fails closed when Midtrans does not confirm the refund', function () {
     ]);
 
     withBearerToken($this, $this->adminToken)
+        ->withHeader('Idempotency-Key', 'refund-flow-1')
         ->postJson('/api/orders/'.$this->order->id.'/payments/refund', ['reason' => 'Salah input'])
         ->assertStatus(502)
         ->assertJsonPath('code', 'payment_gateway_error');
@@ -523,6 +549,7 @@ it('marks a failed QRIS creation as failed without ending the table session ([10
     ]);
 
     withBearerToken($this, $this->kasirToken)
+        ->withHeader('Idempotency-Key', 'qris-replace-expired-1')
         ->postJson('/api/orders/'.$this->order->id.'/payments/qris')
         ->assertStatus(502)
         ->assertJsonPath('code', 'payment_gateway_error');
@@ -839,6 +866,94 @@ it('acknowledges an unknown provider order without creating records ([10.4])', f
 
     expect(Payment::query()->count())->toBe(0)
         ->and(DB::table('payment_webhook_events')->count())->toBe(0);
+});
+
+it('requires Idempotency-Key on payment creation and refund endpoints', function () {
+    withBearerToken($this, $this->kasirToken)
+        ->postJson('/api/orders/'.$this->order->id.'/payments/qris')
+        ->assertStatus(422)
+        ->assertJsonPath('code', 'idempotency_key_required');
+
+    withBearerToken($this, $this->kasirToken)
+        ->postJson('/api/orders/'.$this->order->id.'/payments/manual', [
+            'amount' => 75_000,
+            'method' => 'cash',
+        ])
+        ->assertStatus(422)
+        ->assertJsonPath('code', 'idempotency_key_required');
+
+    withBearerToken($this, $this->adminToken)
+        ->postJson('/api/orders/'.$this->order->id.'/payments/refund', ['reason' => 'Test'])
+        ->assertStatus(422)
+        ->assertJsonPath('code', 'idempotency_key_required');
+});
+
+it('handles Midtrans partial_refund notifications without marking full amount refunded', function () {
+    $payment = Payment::factory()->for($this->order)->paid()->create([
+        'provider_order_id' => $this->order->code.'-01',
+        'provider_transaction_id' => 'midtrans-txn-partial',
+        'amount' => 75_000,
+    ]);
+
+    $this->order->forceFill([
+        'payment_status' => PaymentStatus::Paid,
+        'paid_amount' => 75_000,
+    ])->save();
+    $this->table->forceFill(['status' => DiningTableStatus::Paid])->save();
+
+    $missingRefundAmount = midtransWebhookPayload(
+        providerOrderId: $payment->provider_order_id,
+        grossAmount: '75000.00',
+        transactionStatus: 'partial_refund',
+        providerTransactionId: 'midtrans-txn-partial',
+    );
+
+    $this->postJson('/api/webhooks/payment', $missingRefundAmount)
+        ->assertStatus(422)
+        ->assertJsonPath('code', 'invalid_payment_notification');
+
+    $firstPartial = midtransWebhookPayload(
+        providerOrderId: $payment->provider_order_id,
+        grossAmount: '75000.00',
+        transactionStatus: 'partial_refund',
+        providerTransactionId: 'midtrans-txn-partial',
+    );
+    $firstPartial['refund_amount'] = '25000.00';
+
+    $this->postJson('/api/webhooks/payment', $firstPartial)
+        ->assertOk()
+        ->assertJsonPath('data.status', PaymentStatus::PartiallyPaid->value)
+        ->assertJsonPath('data.changed', true);
+
+    expect($payment->fresh()?->status)->toBe(PaymentStatus::PartiallyPaid)
+        ->and($payment->fresh()?->refunded_amount)->toBe(25_000)
+        ->and($this->order->fresh()?->payment_status)->toBe(PaymentStatus::PartiallyPaid)
+        ->and($this->order->fresh()?->paid_amount)->toBe(50_000)
+        ->and($this->table->fresh()?->status)->toBe(DiningTableStatus::Payment);
+
+    $secondPartial = midtransWebhookPayload(
+        providerOrderId: $payment->provider_order_id,
+        grossAmount: '75000.00',
+        transactionStatus: 'partial_refund',
+        providerTransactionId: 'midtrans-txn-partial',
+    );
+    $secondPartial['refund_amount'] = '45000.00';
+
+    $this->postJson('/api/webhooks/payment', $secondPartial)
+        ->assertOk()
+        ->assertJsonPath('data.status', PaymentStatus::PartiallyPaid->value)
+        ->assertJsonPath('data.changed', true);
+
+    expect($payment->fresh()?->refunded_amount)->toBe(45_000)
+        ->and($this->order->fresh()?->paid_amount)->toBe(30_000);
+
+    $report = withBearerToken($this, $this->adminToken)
+        ->getJson('/api/reports/sales?from='.now()->toDateString().'&to='.now()->toDateString())
+        ->assertOk();
+
+    expect($report->json('data.totals.gross_sales'))->toBe(75_000)
+        ->and($report->json('data.totals.total_refunds'))->toBe(45_000)
+        ->and($report->json('data.totals.net_sales'))->toBe(30_000);
 });
 
 /**

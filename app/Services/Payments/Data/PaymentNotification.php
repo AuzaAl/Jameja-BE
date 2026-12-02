@@ -18,6 +18,7 @@ final readonly class PaymentNotification
         public ?CarbonImmutable $paidAt,
         public ?string $failureReason,
         public array $raw,
+        public int $refundedAmount = 0,
     ) {}
 
     /**
@@ -25,13 +26,19 @@ final readonly class PaymentNotification
      */
     public function eventKey(string $provider): string
     {
-        return hash('sha256', implode('|', [
+        $parts = [
             $provider,
             $this->providerOrderId,
             $this->providerTransactionId ?? '',
             (string) ($this->raw['transaction_status'] ?? $this->status->value),
             (string) ($this->raw['status_code'] ?? ''),
             (string) ($this->raw['gross_amount'] ?? $this->amount),
-        ]));
+        ];
+
+        if ($this->refundedAmount > 0 || isset($this->raw['refund_amount'])) {
+            $parts[] = (string) ($this->raw['refund_amount'] ?? $this->refundedAmount);
+        }
+
+        return hash('sha256', implode('|', $parts));
     }
 }

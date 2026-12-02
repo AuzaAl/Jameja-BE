@@ -1,5 +1,6 @@
 <?php
 
+use App\Enums\Role;
 use App\Models\Outlet;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -86,4 +87,28 @@ function withBearerToken(TestCase $test, string $token): TestCase
     app('auth')->forgetGuards();
 
     return $test->withHeader('Authorization', 'Bearer '.$token);
+}
+
+/**
+ * Create a supervisor for the outlet and mint a real single-use step-up token for the actor.
+ */
+function supervisorStepUpTokenFor(
+    TestCase $test,
+    string $actorToken,
+    Outlet $outlet,
+    string $permission,
+    string $pin = '654321',
+): string {
+    $supervisor = User::factory()->withPin($pin)->create(['outlet_id' => $outlet->id]);
+    $supervisor->assignRole(Role::Supervisor->value);
+
+    $response = withBearerToken($test, $actorToken)
+        ->postJson('/api/auth/verify-pin', [
+            'pin' => $pin,
+            'permission' => $permission,
+        ]);
+
+    $response->assertOk();
+
+    return (string) $response->json('data.step_up_token');
 }

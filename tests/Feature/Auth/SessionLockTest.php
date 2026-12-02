@@ -93,3 +93,36 @@ it('revokes the current token on logout', function () {
         ->getJson('/api/auth/me')
         ->assertUnauthorized();
 });
+
+it('rejects inactive accounts and locks repeated wrong unlock passwords', function () {
+    $admin = User::factory()->create();
+    $admin->assignRole(Role::Admin->value);
+
+    $token = loginTokenFor($this, $admin);
+
+    $this->travel(16)->minutes();
+
+    withBearerToken($this, $token)
+        ->postJson('/api/auth/unlock', ['pin' => '1234'])
+        ->assertForbidden()
+        ->assertJsonPath('code', 'pin_not_allowed');
+
+    for ($attempt = 0; $attempt < 4; $attempt++) {
+        withBearerToken($this, $token)
+            ->postJson('/api/auth/unlock', ['password' => 'wrong-password'])
+            ->assertUnauthorized()
+            ->assertJsonPath('code', 'invalid_credentials');
+    }
+
+    withBearerToken($this, $token)
+        ->postJson('/api/auth/unlock', ['password' => 'wrong-password'])
+        ->assertStatus(423)
+        ->assertJsonPath('code', 'unlock_locked');
+
+    $admin->forceFill(['is_active' => false])->save();
+
+    withBearerToken($this, $token)
+        ->postJson('/api/auth/unlock', ['password' => 'password'])
+        ->assertForbidden()
+        ->assertJsonPath('code', 'account_inactive');
+});

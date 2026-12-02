@@ -50,12 +50,54 @@ class EnsureIdempotency
             return $next($request);
         }
 
-        $cacheKey = 'idempotency:'.sha1($request->user()?->getAuthIdentifier().'|'.$request->path().'|'.$key);
+        $userIdentifier = $request->user()?->getAuthIdentifier();
+        $actorScope = $userIdentifier !== null
+            ? 'user:'.(string) $userIdentifier
+            : 'guest:'.trim((string) $request->header('X-Qr-Session', ''));
+        $method = strtoupper($request->method());
+        $path = $request->path();
+        $body = (string) $request->getContent();
+        if ($body === '' && $request->request->count() > 0) {
+            $body = (string) json_encode($request->request->all(), JSON_THROW_ON_ERROR);
+        }
 
-        $stored = Cache::get($cacheKey);
+        $cacheKey = 'idempotency:'.sha1($actorScope.'|'.$method.'|'.$path.'|'.$key);
+        $requestHash = hash('sha256', $method.'|'.$path.'|'.$body);
+        $processingPayload = ['status' => 'processing', 'request_hash' => $requestHash, 'body' => null];
 
-        if (is_array($stored)) {
-            if (($stored['status'] ?? null) === 'processing') {
+        if (! Cache::add($cacheKey, $processingPayload, 15)) {
+            $stored = Cache::get($cacheKey);
+
+            if (! is_array($stored) && ! Cache::add($cacheKey, $processingPayload, 15)) {
+                $stored = Cache::get($cacheKey);
+            }
+
+            if (is_array($stored)) {
+                if (($stored['status'] ?? null) === 'processing') {
+                    return ApiResponse::error(
+                        'Permintaan sedang diproses. Silakan tunggu.',
+                        Response::HTTP_CONFLICT,
+                        null,
+                        null,
+                        'idempotency_conflict',
+                    );
+                }
+
+                if (($stored['request_hash'] ?? null) !== $requestHash) {
+                    return ApiResponse::error(
+                        'Idempotency-Key sudah digunakan untuk payload atau metode yang berbeda.',
+                        Response::HTTP_CONFLICT,
+                        null,
+                        null,
+                        'idempotency_conflict',
+                    );
+                }
+
+                return response()->json($stored['body'] ?? null, (int) ($stored['status'] ?? 200))
+                    ->header('Idempotent-Replayed', 'true');
+            }
+
+            if (! is_array($stored)) {
                 return ApiResponse::error(
                     'Permintaan sedang diproses. Silakan tunggu.',
                     Response::HTTP_CONFLICT,
@@ -64,13 +106,7 @@ class EnsureIdempotency
                     'idempotency_conflict',
                 );
             }
-
-            return response()->json($stored['body'] ?? null, (int) ($stored['status'] ?? 200))
-                ->header('Idempotent-Replayed', 'true');
         }
-
-        // Lock for 15s during execution to prevent race condition.
-        Cache::put($cacheKey, ['status' => 'processing', 'body' => null], 15);
 
         try {
             /** @var Response $response */
@@ -92,7 +128,11 @@ class EnsureIdempotency
         $contentType = $response->headers->get('Content-Type', '');
         if ($status >= 200 && $status < 300 && str_contains($contentType, 'application/json')) {
             $decoded = json_decode($response->getContent() ?: 'null', true);
-            Cache::put($cacheKey, ['status' => $status, 'body' => $decoded], self::TTL_SECONDS);
+            Cache::put($cacheKey, [
+                'status' => $status,
+                'request_hash' => $requestHash,
+                'body' => $decoded,
+            ], self::TTL_SECONDS);
         } else {
             Cache::forget($cacheKey);
         }

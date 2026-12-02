@@ -9,11 +9,13 @@ use App\Services\Payments\PaymentService;
 use App\Services\Qr\QrContext;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 
 class QrPaymentController
 {
     public function store(
         string $token,
+        Request $request,
         QrContext $context,
         PaymentService $payments,
     ): JsonResponse {
@@ -33,6 +35,10 @@ class QrPaymentController
             return ApiResponse::conflict('Tidak ada sesi aktif pada meja ini.');
         }
 
+        if ($mismatch = $context->resolveSessionHeader($request, $order, requireWhenActive: true)) {
+            return $mismatch;
+        }
+
         $payment = $payments->createQris($order);
         $order->refresh()->load([
             'items' => fn ($query) => $query->whereNull('voided_at')->orderBy('id'),
@@ -47,6 +53,7 @@ class QrPaymentController
     public function show(
         string $token,
         int $payment,
+        Request $request,
         QrContext $context,
     ): JsonResponse {
         $table = $context->findTable($token);
@@ -63,6 +70,10 @@ class QrPaymentController
 
         if ($order === null) {
             return ApiResponse::notFound('Tidak ada sesi aktif pada meja ini.');
+        }
+
+        if ($mismatch = $context->resolveSessionHeader($request, $order)) {
+            return $mismatch;
         }
 
         /** @var Payment|null $paymentModel */

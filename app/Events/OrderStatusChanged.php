@@ -5,7 +5,6 @@ namespace App\Events;
 use App\Enums\OrderStatus;
 use App\Enums\Station;
 use App\Events\Concerns\BroadcastsOnRealtimeQueue;
-use App\Http\Resources\OrderResource;
 use App\Models\Order;
 use App\Support\RealtimeChannels;
 use Illuminate\Broadcasting\InteractsWithSockets;
@@ -55,10 +54,26 @@ class OrderStatusChanged implements ShouldBroadcast
      */
     public function broadcastWith(): array
     {
-        $order = $this->order->fresh(['items', 'openedBy']);
+        $order = $this->order->fresh(['diningTable']);
 
         return [
-            'order' => $order !== null ? OrderResource::make($order)->resolve() : null,
+            'order' => $order === null ? null : [
+                'id' => $order->id,
+                'outlet_id' => $order->outlet_id,
+                'dining_table_id' => $order->dining_table_id,
+                'dining_table' => $order->diningTable === null ? null : [
+                    'id' => $order->diningTable->id,
+                    'code' => $order->diningTable->code,
+                    'name' => $order->diningTable->name,
+                ],
+                'code' => $order->code,
+                'status' => $order->status->value,
+                'status_label' => $order->status->label(),
+                'payment_status' => $order->payment_status->value,
+                'payment_status_label' => $order->payment_status->label(),
+                'created_at' => $order->created_at->toIso8601String(),
+                'updated_at' => $order->updated_at->toIso8601String(),
+            ],
             'previous_status' => $this->previousStatus->value,
             'previous_status_label' => $this->previousStatus->label(),
         ];

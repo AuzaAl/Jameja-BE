@@ -70,6 +70,7 @@ it('splits the bill by item and distributes taxes proportionally ([11.6])', func
     ]);
 
     $response = withBearerToken($this, $this->kasirToken)
+        ->withHeader('Idempotency-Key', 'split-item-create-1')
         ->postJson('/api/orders/'.$this->order->id.'/bill-splits', [
             'type' => 'item',
             'splits' => [
@@ -109,6 +110,7 @@ it('splits the bill by item and distributes taxes proportionally ([11.6])', func
         ->assertJsonPath('data.splits_count', 2);
 
     withBearerToken($this, $this->kasirToken)
+        ->withHeader('Idempotency-Key', 'split-item-delete-1')
         ->deleteJson('/api/orders/'.$this->order->id.'/bill-splits')
         ->assertOk();
 
@@ -122,6 +124,7 @@ it('splits the bill equally per person and assigns rounding remainders ([11.6])'
     ])->save();
 
     $response = withBearerToken($this, $this->kasirToken)
+        ->withHeader('Idempotency-Key', 'split-item-create-1')
         ->postJson('/api/orders/'.$this->order->id.'/bill-splits', [
             'type' => 'person',
             'person_count' => 3,
@@ -144,6 +147,7 @@ it('splits the bill equally per person and assigns rounding remainders ([11.6])'
 
 it('records manual partial payments and tracks the remaining amount ([11.8])', function () {
     $partial = withBearerToken($this, $this->kasirToken)
+        ->withHeader('Idempotency-Key', 'manual-partial-1')
         ->postJson('/api/orders/'.$this->order->id.'/payments/manual', [
             'amount' => 40_000,
             'method' => 'cash',
@@ -162,6 +166,7 @@ it('records manual partial payments and tracks the remaining amount ([11.8])', f
         ->assertJsonPath('data.payment.recorded_by', $this->kasir->id);
 
     withBearerToken($this, $this->kasirToken)
+        ->withHeader('Idempotency-Key', 'manual-partial-overpay')
         ->postJson('/api/orders/'.$this->order->id.'/payments/manual', [
             'amount' => 80_000,
             'method' => 'cash',
@@ -169,6 +174,7 @@ it('records manual partial payments and tracks the remaining amount ([11.8])', f
         ->assertStatus(422);
 
     $remaining = withBearerToken($this, $this->kasirToken)
+        ->withHeader('Idempotency-Key', 'manual-partial-2')
         ->postJson('/api/orders/'.$this->order->id.'/payments/manual', [
             'amount' => 70_000,
             'method' => 'card',
@@ -187,6 +193,7 @@ it('records manual partial payments and tracks the remaining amount ([11.8])', f
 
 it('pays split bills with manual cash and QRIS until the order is fully paid ([11.6], [11.8])', function () {
     $splitResponse = withBearerToken($this, $this->kasirToken)
+        ->withHeader('Idempotency-Key', 'split-person-create-2')
         ->postJson('/api/orders/'.$this->order->id.'/bill-splits', [
             'type' => 'person',
             'person_count' => 2,
@@ -202,6 +209,7 @@ it('pays split bills with manual cash and QRIS until the order is fully paid ([1
     $secondSplitId = (int) $splits[1]['id'];
 
     withBearerToken($this, $this->kasirToken)
+        ->withHeader('Idempotency-Key', 'manual-partial-overpay')
         ->postJson('/api/orders/'.$this->order->id.'/payments/manual', [
             'amount' => 55_000,
             'method' => 'cash',
@@ -233,6 +241,7 @@ it('pays split bills with manual cash and QRIS until the order is fully paid ([1
     ]);
 
     $qris = withBearerToken($this, $this->kasirToken)
+        ->withHeader('Idempotency-Key', 'qris-split-second')
         ->postJson('/api/orders/'.$this->order->id.'/payments/qris', [
             'bill_split_id' => $secondSplitId,
         ]);
@@ -262,6 +271,7 @@ it('pays split bills with manual cash and QRIS until the order is fully paid ([1
 
 it('requires a split and blocks overpayment or reshaping once split payments exist ([11.6], [11.8])', function () {
     $splitResponse = withBearerToken($this, $this->kasirToken)
+        ->withHeader('Idempotency-Key', 'split-person-create-3')
         ->postJson('/api/orders/'.$this->order->id.'/bill-splits', [
             'type' => 'person',
             'person_count' => 2,
@@ -272,10 +282,12 @@ it('requires a split and blocks overpayment or reshaping once split payments exi
     $firstSplitId = (int) $splitResponse->json('data.splits.0.id');
 
     withBearerToken($this, $this->kasirToken)
+        ->withHeader('Idempotency-Key', 'qris-missing-split')
         ->postJson('/api/orders/'.$this->order->id.'/payments/qris')
         ->assertStatus(422);
 
     withBearerToken($this, $this->kasirToken)
+        ->withHeader('Idempotency-Key', 'manual-overpay-split')
         ->postJson('/api/orders/'.$this->order->id.'/payments/manual', [
             'amount' => 60_000,
             'method' => 'cash',
@@ -284,6 +296,7 @@ it('requires a split and blocks overpayment or reshaping once split payments exi
         ->assertStatus(422);
 
     withBearerToken($this, $this->kasirToken)
+        ->withHeader('Idempotency-Key', 'manual-valid-split')
         ->postJson('/api/orders/'.$this->order->id.'/payments/manual', [
             'amount' => 55_000,
             'method' => 'cash',
@@ -292,6 +305,7 @@ it('requires a split and blocks overpayment or reshaping once split payments exi
         ->assertCreated();
 
     withBearerToken($this, $this->kasirToken)
+        ->withHeader('Idempotency-Key', 'split-reshape-blocked')
         ->postJson('/api/orders/'.$this->order->id.'/bill-splits', [
             'type' => 'person',
             'person_count' => 3,
@@ -299,8 +313,97 @@ it('requires a split and blocks overpayment or reshaping once split payments exi
         ->assertStatus(409);
 
     withBearerToken($this, $this->kasirToken)
+        ->withHeader('Idempotency-Key', 'split-delete-blocked')
         ->deleteJson('/api/orders/'.$this->order->id.'/bill-splits')
         ->assertStatus(409);
+});
+
+it('transitions order from paid back to partially_paid and table to payment when one split leg refunds', function () {
+    $splitResponse = withBearerToken($this, $this->kasirToken)
+        ->withHeader('Idempotency-Key', 'split-refund-setup')
+        ->postJson('/api/orders/'.$this->order->id.'/bill-splits', [
+            'type' => 'person',
+            'person_count' => 2,
+            'labels' => ['Split A', 'Split B'],
+        ])
+        ->assertCreated();
+
+    $splitA = (int) $splitResponse->json('data.splits.0.id');
+    $splitB = (int) $splitResponse->json('data.splits.1.id');
+
+    Http::fake([
+        'api.sandbox.midtrans.com/v2/charge' => Http::sequence()
+            ->push([
+                'status_code' => '201',
+                'transaction_id' => 'txn-split-a',
+                'order_id' => $this->order->code.'-01',
+                'gross_amount' => '55000.00',
+                'payment_type' => 'qris',
+                'transaction_status' => 'pending',
+                'actions' => [['name' => 'generate-qr-code', 'url' => 'https://api.sandbox.midtrans.com/qris-a']],
+            ], 201)
+            ->push([
+                'status_code' => '201',
+                'transaction_id' => 'txn-split-b',
+                'order_id' => $this->order->code.'-02',
+                'gross_amount' => '55000.00',
+                'payment_type' => 'qris',
+                'transaction_status' => 'pending',
+                'actions' => [['name' => 'generate-qr-code', 'url' => 'https://api.sandbox.midtrans.com/qris-b']],
+            ], 201),
+    ]);
+
+    withBearerToken($this, $this->kasirToken)
+        ->withHeader('Idempotency-Key', 'split-refund-pay-a')
+        ->postJson('/api/orders/'.$this->order->id.'/payments/qris', ['bill_split_id' => $splitA])
+        ->assertCreated();
+    $paymentA = Payment::query()->latest('id')->firstOrFail();
+
+    $this->postJson('/api/webhooks/payment', billSplitWebhookPayload(
+        providerOrderId: $paymentA->provider_order_id,
+        grossAmount: '55000.00',
+        transactionStatus: 'settlement',
+        providerTransactionId: 'txn-split-a',
+    ))->assertOk();
+
+    withBearerToken($this, $this->kasirToken)
+        ->withHeader('Idempotency-Key', 'split-refund-pay-b')
+        ->postJson('/api/orders/'.$this->order->id.'/payments/qris', ['bill_split_id' => $splitB])
+        ->assertCreated();
+    $paymentB = Payment::query()->latest('id')->firstOrFail();
+
+    $this->postJson('/api/webhooks/payment', billSplitWebhookPayload(
+        providerOrderId: $paymentB->provider_order_id,
+        grossAmount: '55000.00',
+        transactionStatus: 'settlement',
+        providerTransactionId: 'txn-split-b',
+    ))->assertOk();
+
+    expect($this->order->fresh()?->payment_status)->toBe(PaymentStatus::Paid)
+        ->and($this->table->fresh()?->status)->toBe(DiningTableStatus::Paid);
+
+    $this->postJson('/api/webhooks/payment', billSplitWebhookPayload(
+        providerOrderId: $paymentA->provider_order_id,
+        grossAmount: '55000.00',
+        transactionStatus: 'refund',
+        providerTransactionId: 'txn-split-a',
+    ))->assertOk();
+
+    expect($this->order->fresh()?->payment_status)->toBe(PaymentStatus::PartiallyPaid)
+        ->and($this->order->fresh()?->paid_amount)->toBe(55_000)
+        ->and($this->table->fresh()?->status)->toBe(DiningTableStatus::Payment)
+        ->and($this->order->billSplits()->whereKey($splitA)->value('paid_amount'))->toBe(0)
+        ->and($this->order->billSplits()->whereKey($splitB)->value('paid_amount'))->toBe(55_000);
+
+    $this->postJson('/api/webhooks/payment', billSplitWebhookPayload(
+        providerOrderId: $paymentB->provider_order_id,
+        grossAmount: '55000.00',
+        transactionStatus: 'refund',
+        providerTransactionId: 'txn-split-b',
+    ))->assertOk();
+
+    expect($this->order->fresh()?->payment_status)->toBe(PaymentStatus::Refunded)
+        ->and($this->order->fresh()?->paid_amount)->toBe(0);
 });
 
 /**

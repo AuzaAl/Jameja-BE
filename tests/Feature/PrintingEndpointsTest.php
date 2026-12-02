@@ -120,3 +120,31 @@ it('exposes printing agent test endpoint to admin while denying kasir', function
         ->assertJsonPath('data.enabled', false)
         ->assertJsonPath('data.reachable', false);
 });
+
+it('strips ESC/POS control characters from receipt print payloads', function () {
+    config(['printing.enabled' => false]);
+
+    $this->table->forceFill(['name' => "VIP\x1B[1"])->save();
+    $order = Order::factory()->create([
+        'outlet_id' => $this->outlet->id,
+        'dining_table_id' => $this->table->id,
+        'opened_by' => $this->kasir->id,
+        'notes' => "Catatan\x1D!\nLantai 2",
+    ]);
+    OrderItem::factory()->create([
+        'order_id' => $order->id,
+        'menu_id' => $this->menu->id,
+        'menu_name' => "Kari\x00 Spesial",
+        'station' => Station::Kitchen,
+        'notes' => "Tanpa\x7F bawang",
+    ]);
+
+    $res = withBearerToken($this, $this->kasirToken)
+        ->postJson('/api/orders/'.$order->id.'/print-receipt')
+        ->assertOk();
+
+    expect($res->json('data.payload.order.notes'))->toBe('Catatan! Lantai 2')
+        ->and($res->json('data.payload.order.table.name'))->toBe('VIP[1')
+        ->and($res->json('data.payload.items.0.menu_name'))->toBe('Kari Spesial')
+        ->and($res->json('data.payload.items.0.notes'))->toBe('Tanpa bawang');
+});

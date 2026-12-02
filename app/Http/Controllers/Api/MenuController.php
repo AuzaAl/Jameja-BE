@@ -106,6 +106,22 @@ class MenuController
         );
     }
 
+    public function updateAvailability(Request $request, Menu $menu): JsonResponse
+    {
+        $validated = $request->validate([
+            'is_available' => ['required', 'boolean'],
+        ]);
+
+        $menu->update([
+            'is_available' => (bool) $validated['is_available'],
+        ]);
+
+        return ApiResponse::success(
+            new MenuResource($menu->refresh()->load('category')),
+            'Ketersediaan menu berhasil diperbarui.',
+        );
+    }
+
     public function destroy(Menu $menu, MenuPhotoStorage $photoStorage): JsonResponse
     {
         $photoStorage->delete($menu->photo_path);

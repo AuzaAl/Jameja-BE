@@ -63,7 +63,7 @@ final class ReportService
     public function sales(int $outletId, Carbon $from, Carbon $to, string $period = 'daily'): array
     {
         $payments = $this->paidQuery($outletId, $from, $to)->get(['id', 'order_id', 'method', 'amount', 'paid_at']);
-        $refunds = $this->refundedQuery($outletId, $from, $to)->get(['id', 'order_id', 'method', 'amount', 'refunded_at']);
+        $refunds = $this->refundedQuery($outletId, $from, $to)->get(['id', 'order_id', 'method', 'amount', 'refunded_amount', 'refunded_at']);
 
         $buckets = $this->emptyBuckets($from, $to, $period);
         /** @var array<string, array<int, true>> $bucketOrders */
@@ -105,7 +105,7 @@ final class ReportService
                 continue;
             }
 
-            $buckets[$key]['total_refunds'] += (int) $refund->amount;
+            $buckets[$key]['total_refunds'] += $refund->effectiveRefundedAmount();
         }
 
         $series = [];
@@ -323,7 +323,7 @@ final class ReportService
     public function paymentMethods(int $outletId, Carbon $from, Carbon $to): array
     {
         $payments = $this->paidQuery($outletId, $from, $to)->get(['id', 'method', 'amount']);
-        $refunds = $this->refundedQuery($outletId, $from, $to)->get(['id', 'method', 'amount']);
+        $refunds = $this->refundedQuery($outletId, $from, $to)->get(['id', 'method', 'amount', 'refunded_amount']);
 
         /** @var array<string, array{method: string, label: string, total: int, count: int, refunds: int, refund_count: int}> $grouped */
         $grouped = [];
@@ -360,7 +360,7 @@ final class ReportService
                 ];
             }
 
-            $grouped[$method]['refunds'] += (int) $refund->amount;
+            $grouped[$method]['refunds'] += $refund->effectiveRefundedAmount();
             $grouped[$method]['refund_count']++;
         }
 

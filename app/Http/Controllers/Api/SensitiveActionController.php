@@ -7,6 +7,7 @@ use App\Http\Resources\OrderItemResource;
 use App\Http\Resources\OrderResource;
 use App\Http\Resources\SensitiveActionResource;
 use App\Models\Order;
+use App\Services\Auth\SupervisorStepUp;
 use App\Services\Orders\SensitiveOrderActionService;
 use App\Support\ApiResponse;
 use App\Support\OutletContext;
@@ -74,6 +75,7 @@ class SensitiveActionController
         Request $request,
         SensitiveOrderActionService $actionService,
         OutletContext $outletContext,
+        SupervisorStepUp $stepUp,
     ): JsonResponse {
         $user = $request->user();
 
@@ -89,9 +91,14 @@ class SensitiveActionController
             'order_id' => ['required', 'integer', 'exists:orders,id'],
             'discount_amount' => ['required', 'integer', 'min:1'],
             'reason' => ['required', 'string', 'min:3', 'max:255'],
+            'step_up_token' => ['nullable', 'string', 'max:128'],
         ]);
 
         $outletId = $outletContext->id($request);
+
+        if ($outletId === null) {
+            return ApiResponse::conflict('Pilih outlet terlebih dahulu untuk melanjutkan.');
+        }
 
         /** @var Order $order */
         $order = Order::query()
@@ -99,11 +106,39 @@ class SensitiveActionController
             ->whereKey($validated['order_id'])
             ->firstOrFail();
 
+        $discountAmount = (int) $validated['discount_amount'];
+        $activeSubtotal = (int) $order->items()->whereNull('voided_at')->sum('line_total');
+        $effectiveSubtotal = $activeSubtotal > 0 ? $activeSubtotal : (int) $order->subtotal;
+        $thresholdPercent = max(0, (int) config('auth.step_up.discount_percent_threshold', 15));
+        $requiresStepUp = $effectiveSubtotal > 0
+            && $discountAmount <= $effectiveSubtotal
+            && ($discountAmount * 100) > ($effectiveSubtotal * $thresholdPercent);
+
+        $authorizer = null;
+        $rawStepUpToken = isset($validated['step_up_token']) ? (string) $validated['step_up_token'] : null;
+
+        if ($requiresStepUp || ($rawStepUpToken !== null && trim($rawStepUpToken) !== '')) {
+            $authorization = $stepUp->authorize(
+                $request,
+                $user,
+                $outletId,
+                Permission::OrdersDiscount->value,
+                $rawStepUpToken,
+            );
+
+            if (isset($authorization['error'])) {
+                return $authorization['error'];
+            }
+
+            $authorizer = $authorization['approval'] ?? null;
+        }
+
         $result = $actionService->applyDiscount(
             order: $order,
             user: $user,
-            discountAmount: (int) $validated['discount_amount'],
+            discountAmount: $discountAmount,
             reason: $validated['reason'],
+            authorizer: $authorizer,
         );
 
         return ApiResponse::success([

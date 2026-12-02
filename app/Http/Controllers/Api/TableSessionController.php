@@ -10,6 +10,7 @@ use App\Models\DiningTable;
 use App\Models\Order;
 use App\Models\User;
 use App\Services\Audit\SensitiveActionLogger;
+use App\Services\Auth\SupervisorStepUp;
 use App\Services\ServiceRequests\ServiceRequestService;
 use App\Services\Tables\TableSessionService;
 use App\Support\ApiResponse;
@@ -149,6 +150,7 @@ class TableSessionController
         TableSessionService $sessions,
         ServiceRequestService $serviceRequests,
         SensitiveActionLogger $logger,
+        SupervisorStepUp $stepUp,
     ): JsonResponse {
         $outletId = $outletContext->id($request);
 
@@ -173,8 +175,22 @@ class TableSessionController
 
         $validated = $request->validate([
             'reason' => ['required', 'string', 'min:3', 'max:500'],
+            'step_up_token' => ['nullable', 'string', 'max:128'],
         ]);
 
+        $authorization = $stepUp->authorize(
+            $request,
+            $user,
+            $outletId,
+            Permission::TablesClose->value,
+            isset($validated['step_up_token']) ? (string) $validated['step_up_token'] : null,
+        );
+
+        if (isset($authorization['error'])) {
+            return $authorization['error'];
+        }
+
+        $approval = $authorization['approval'] ?? null;
         $reason = trim((string) $validated['reason']);
         $result = $sessions->forceClose($table, $user, $reason);
         $cancelledRequests = $serviceRequests->cancelPendingForTable($table, $user, $reason);
@@ -183,7 +199,7 @@ class TableSessionController
 
         $session = $result['session']?->load(['openedBy', 'closedBy']);
 
-        $activity = $logger->recordForceTableClose($user, $table, $reason, [
+        $activityProperties = [
             'outcome' => $result['outcome'],
             'session_id' => $session?->getKey(),
             'session_code' => $session?->code,
@@ -192,7 +208,14 @@ class TableSessionController
             'pending_payments_failed' => $result['pending_payments_failed'],
             'cancelled_service_requests' => $cancelledRequests,
             'group_tables_reset' => count($result['other_group_tables']),
-        ]);
+        ];
+
+        if ($approval !== null) {
+            $activityProperties['authorized_by_id'] = $approval['authorizer_id'];
+            $activityProperties['authorized_by_name'] = $approval['authorizer_name'];
+        }
+
+        $activity = $logger->recordForceTableClose($user, $table, $reason, $activityProperties);
 
         return ApiResponse::success([
             'table' => new DiningTableResource($table),
