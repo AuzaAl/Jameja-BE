@@ -58,6 +58,7 @@ return [
         'X-CSRF-TOKEN',
         'X-XSRF-TOKEN',
         'X-Request-ID',
+        'X-Qr-Session',
     ],
 
     'exposed_headers' => $exposedHeaders,
