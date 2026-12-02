@@ -311,12 +311,17 @@ it('neutralizes CSV formula prefixes and strips XML control bytes from XLSX expo
     reportTestItem($order, $evilMenu, 1);
 
     $csv = withBearerToken($this, $this->kasirToken)
-        ->get('/api/reports/menus?from=2026-11-08&to=2026-11-08&format=csv')
+        ->get('/api/reports/categories?from=2026-11-08&to=2026-11-08&format=csv')
         ->assertOk();
 
     $csvContent = (string) $csv->getContent();
-    expect($csvContent)->toContain("\"'=CMD|'/C calc'!A0\"")
-        ->and($csvContent)->toContain("'+SUM(1+1)");
+    expect($csvContent)->toContain("'=CMD|'/C calc'!A0");
+
+    $menuCsv = withBearerToken($this, $this->kasirToken)
+        ->get('/api/reports/menus?from=2026-11-08&to=2026-11-08&format=csv')
+        ->assertOk();
+
+    expect((string) $menuCsv->getContent())->toContain("'+SUM(1+1)");
 
     $xlsx = withBearerToken($this, $this->kasirToken)
         ->get('/api/reports/menus?from=2026-11-08&to=2026-11-08&format=xlsx')

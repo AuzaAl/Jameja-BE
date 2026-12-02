@@ -951,9 +951,9 @@ it('handles Midtrans partial_refund notifications without marking full amount re
         ->getJson('/api/reports/sales?from='.now()->toDateString().'&to='.now()->toDateString())
         ->assertOk();
 
-    expect($report->json('data.totals.gross_sales'))->toBe(75_000)
-        ->and($report->json('data.totals.total_refunds'))->toBe(45_000)
-        ->and($report->json('data.totals.net_sales'))->toBe(30_000);
+    expect($report->json('data.summary.gross_sales'))->toBe(75_000)
+        ->and($report->json('data.summary.total_refunds'))->toBe(45_000)
+        ->and($report->json('data.summary.net_sales'))->toBe(30_000);
 });
 
 /**

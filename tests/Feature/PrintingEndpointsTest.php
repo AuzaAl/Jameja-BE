@@ -8,6 +8,7 @@ use App\Models\DiningTable;
 use App\Models\Menu;
 use App\Models\MenuCategory;
 use App\Models\Order;
+use App\Models\OrderItem;
 use App\Models\Outlet;
 use App\Models\User;
 use Database\Seeders\RoleSeeder;

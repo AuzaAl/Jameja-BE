@@ -68,35 +68,6 @@ class EnsureIdempotency
         if (! Cache::add($cacheKey, $processingPayload, 15)) {
             $stored = Cache::get($cacheKey);
 
-            if (! is_array($stored) && ! Cache::add($cacheKey, $processingPayload, 15)) {
-                $stored = Cache::get($cacheKey);
-            }
-
-            if (is_array($stored)) {
-                if (($stored['status'] ?? null) === 'processing') {
-                    return ApiResponse::error(
-                        'Permintaan sedang diproses. Silakan tunggu.',
-                        Response::HTTP_CONFLICT,
-                        null,
-                        null,
-                        'idempotency_conflict',
-                    );
-                }
-
-                if (($stored['request_hash'] ?? null) !== $requestHash) {
-                    return ApiResponse::error(
-                        'Idempotency-Key sudah digunakan untuk payload atau metode yang berbeda.',
-                        Response::HTTP_CONFLICT,
-                        null,
-                        null,
-                        'idempotency_conflict',
-                    );
-                }
-
-                return response()->json($stored['body'] ?? null, (int) ($stored['status'] ?? 200))
-                    ->header('Idempotent-Replayed', 'true');
-            }
-
             if (! is_array($stored)) {
                 return ApiResponse::error(
                     'Permintaan sedang diproses. Silakan tunggu.',
@@ -106,6 +77,29 @@ class EnsureIdempotency
                     'idempotency_conflict',
                 );
             }
+
+            if (($stored['status'] ?? null) === 'processing') {
+                return ApiResponse::error(
+                    'Permintaan sedang diproses. Silakan tunggu.',
+                    Response::HTTP_CONFLICT,
+                    null,
+                    null,
+                    'idempotency_conflict',
+                );
+            }
+
+            if (($stored['request_hash'] ?? null) !== $requestHash) {
+                return ApiResponse::error(
+                    'Idempotency-Key sudah digunakan untuk payload atau metode yang berbeda.',
+                    Response::HTTP_CONFLICT,
+                    null,
+                    null,
+                    'idempotency_conflict',
+                );
+            }
+
+            return response()->json($stored['body'] ?? null, (int) ($stored['status'] ?? 200))
+                ->header('Idempotent-Replayed', 'true');
         }
 
         try {

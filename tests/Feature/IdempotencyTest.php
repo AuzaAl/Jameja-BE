@@ -1,5 +1,6 @@
 <?php
 
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Route;
 
 beforeEach(function () {
@@ -147,7 +148,7 @@ it('returns conflict when an idempotency key is already processing', function ()
     $requestHash = hash('sha256', 'POST|test/idempotent-order|'.$body);
     $cacheKey = 'idempotency:'.sha1('guest:|POST|test/idempotent-order|'.$key);
 
-    \Illuminate\Support\Facades\Cache::put($cacheKey, [
+    Cache::put($cacheKey, [
         'status' => 'processing',
         'request_hash' => $requestHash,
         'body' => null,

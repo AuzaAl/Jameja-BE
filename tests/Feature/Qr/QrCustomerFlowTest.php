@@ -3,6 +3,7 @@
 use App\Enums\DiningTableStatus;
 use App\Enums\OrderStatus;
 use App\Enums\PaymentStatus;
+use App\Enums\Role;
 use App\Enums\Station;
 use App\Models\DiningTable;
 use App\Models\Menu;
@@ -11,6 +12,8 @@ use App\Models\Order;
 use App\Models\Outlet;
 use App\Models\Payment;
 use App\Models\TableGroup;
+use App\Models\User;
+use Database\Seeders\RoleSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 
@@ -212,7 +215,7 @@ it('isolates stale QR sessions and supports explicit staff table QR rotation', f
 
     // Close the first session and open a fresh session on the same table.
     $firstOrder->forceFill(['status' => OrderStatus::Paid, 'closed_at' => now()])->save();
-    $this->table->forceFill(['status' => DiningTableStatus::Available])->save();
+    $this->table->refresh()->forceFill(['status' => DiningTableStatus::Available])->save();
 
     $second = $this->postJson('/api/qr/'.$this->table->qr_token.'/session')
         ->assertCreated();
@@ -245,9 +248,9 @@ it('isolates stale QR sessions and supports explicit staff table QR rotation', f
         ->assertJsonPath('code', 'qr_session_mismatch');
 
     // Staff manually rotating table QR invalidates previous printed token immediately.
-    $admin = \App\Models\User::factory()->create(['outlet_id' => $this->outlet->id]);
-    app(\Database\Seeders\RoleSeeder::class)->run();
-    $admin->assignRole(\App\Enums\Role::Admin->value);
+    $admin = User::factory()->create(['outlet_id' => $this->outlet->id]);
+    app(RoleSeeder::class)->run();
+    $admin->assignRole(Role::Admin->value);
     $adminToken = outletTokenFor($admin, $this->outlet);
     $oldQr = $this->table->qr_token;
 

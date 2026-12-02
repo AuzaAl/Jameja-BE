@@ -12,6 +12,7 @@ use Illuminate\Http\Request;
 final class QrContext
 {
     public const SESSION_HEADER = 'X-Qr-Session';
+
     public function findTable(string $token): ?DiningTable
     {
         /** @var DiningTable|null $table */

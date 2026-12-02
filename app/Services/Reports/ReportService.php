@@ -127,7 +127,7 @@ final class ReportService
         }
 
         $grossSales = (int) $payments->sum('amount');
-        $totalRefunds = (int) $refunds->sum('amount');
+        $totalRefunds = (int) $refunds->sum(fn (Payment $refund): int => $refund->effectiveRefundedAmount());
         $netSales = $grossSales - $totalRefunds;
         $cashSales = (int) $payments->where('method', 'cash')->sum('amount');
         $orderIds = $payments
