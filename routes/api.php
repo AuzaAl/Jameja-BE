@@ -27,6 +27,7 @@ use App\Http\Controllers\Api\QrPaymentController;
 use App\Http\Controllers\Api\QrServiceRequestController;
 use App\Http\Controllers\Api\QrSessionController;
 use App\Http\Controllers\Api\ReportController;
+use App\Http\Controllers\Api\RolePermissionController;
 use App\Http\Controllers\Api\SensitiveActionController;
 use App\Http\Controllers\Api\ServiceRequestController;
 use App\Http\Controllers\Api\ShiftController;
@@ -223,6 +224,9 @@ Route::middleware(['auth:sanctum', 'session.unlocked', 'password.changed'])->gro
             Route::get('/settings/operational', [OperationalSettingController::class, 'show']);
             Route::put('/settings/operational', [OperationalSettingController::class, 'update']);
             Route::post('/printing/test', [PrintController::class, 'testAgent']);
+
+            Route::put('/roles/matrix', [RolePermissionController::class, 'update']);
+            Route::post('/roles/matrix/reset', [RolePermissionController::class, 'reset']);
         });
 
         // Thermal Print Agent & Receipt/KOT reprint hooks (safe when PRINT_AGENT_ENABLED=false)
@@ -263,6 +267,7 @@ Route::middleware(['auth:sanctum', 'session.unlocked', 'password.changed'])->gro
 
         // Staff accounts & role assignment ([06.10], [06.11])
         Route::middleware('can:users.manage')->group(function () {
+            Route::get('/roles/matrix', [RolePermissionController::class, 'index']);
             Route::get('/users/roles', [StaffUserController::class, 'roles']);
             Route::get('/users', [StaffUserController::class, 'index']);
             Route::post('/users', [StaffUserController::class, 'store']);
