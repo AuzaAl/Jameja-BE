@@ -24,7 +24,7 @@ final class MenuPhotoStorage
         );
 
         if ($stored === false) {
-            throw new RuntimeException('Gagal mengunggah foto menu ke storage cloud.');
+            throw new RuntimeException('Gagal mengunggah foto menu ke storage.');
         }
 
         return self::DIRECTORY.'/'.$menuId.'/'.$filename;
@@ -50,7 +50,7 @@ final class MenuPhotoStorage
 
     public function diskName(): string
     {
-        return (string) config('filesystems.menu_disk', 's3');
+        return (string) config('filesystems.menu_disk', 'public');
     }
 
     private function disk(): Filesystem

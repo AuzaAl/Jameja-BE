@@ -95,3 +95,65 @@ it('validates operational settings and blocks users without outlet management pe
 
     expect(OperationalSetting::query()->count())->toBe(0);
 });
+
+it('persists receipt, open-table policy, shift cash rules, printer routing, and outlet profile updates', function () {
+    withBearerToken($this, $this->adminToken)
+        ->putJson('/api/settings/operational', [
+            'tax_percent' => 10,
+            'service_charge_percent' => 5,
+            'rounding_increment' => 100,
+            'pay_at_end' => false,
+            'receipt_contact' => '0812-0000-9999 · NIB 123',
+            'receipt_header' => 'Welcome · WiFi: JaMejaGuest',
+            'receipt_footer' => 'Terima kasih · Scan QR Review',
+            'auto_open_session_on_qr' => true,
+            'require_opening_cash' => false,
+            'blind_cash_count' => false,
+            'default_opening_cash' => 750000,
+            'cash_tolerance_amount' => 25000,
+            'auto_lock_minutes' => 15,
+            'printer_routing' => [
+                [
+                    'id' => 'prn-kitchen',
+                    'name' => 'Kitchen Station',
+                    'deviceModel' => 'EPSON TM-T82 · 192.168.1.50',
+                    'status' => 'Online',
+                ],
+            ],
+        ])
+        ->assertOk()
+        ->assertJsonPath('data.receipt_header', 'Welcome · WiFi: JaMejaGuest')
+        ->assertJsonPath('data.auto_open_session_on_qr', true)
+        ->assertJsonPath('data.default_opening_cash', 750000)
+        ->assertJsonPath('data.auto_lock_minutes', 15);
+
+    $otherOutlet = Outlet::factory()->create(['is_active' => false]);
+
+    withBearerToken($this, $this->adminToken)
+        ->getJson('/api/outlets?include_inactive=1')
+        ->assertOk()
+        ->assertJsonCount(2, 'data');
+
+    withBearerToken($this, $this->adminToken)
+        ->putJson("/api/outlets/{$otherOutlet->id}", [
+            'name' => 'Cabang Kemang Baru',
+            'operating_hours' => '08:00 – 22:00 WIB',
+            'is_active' => true,
+        ])
+        ->assertOk()
+        ->assertJsonPath('data.name', 'Cabang Kemang Baru')
+        ->assertJsonPath('data.operating_hours', '08:00 – 22:00 WIB')
+        ->assertJsonPath('data.is_active', true);
+
+    withBearerToken($this, $this->adminToken)
+        ->putJson("/api/outlets/{$this->outlet->id}", [
+            'is_active' => false,
+        ])
+        ->assertStatus(422);
+
+    withBearerToken($this, $this->kasirToken)
+        ->putJson("/api/outlets/{$otherOutlet->id}", [
+            'name' => 'Bypass',
+        ])
+        ->assertForbidden();
+});

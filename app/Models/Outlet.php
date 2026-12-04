@@ -9,7 +9,17 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 
-#[Fillable(['name', 'slug', 'address', 'phone', 'timezone', 'is_active'])]
+/**
+ * @property int $id
+ * @property string $name
+ * @property string $slug
+ * @property string|null $address
+ * @property string|null $phone
+ * @property string|null $operating_hours
+ * @property string $timezone
+ * @property bool $is_active
+ */
+#[Fillable(['name', 'slug', 'address', 'phone', 'operating_hours', 'timezone', 'is_active'])]
 class Outlet extends Model
 {
     /** @use HasFactory<OutletFactory> */

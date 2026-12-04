@@ -268,3 +268,41 @@ it('requires an active outlet before listing tables ([06.6])', function () {
         ->assertStatus(409)
         ->assertJsonPath('code', 'outlet_required');
 });
+
+it('persists custom floor layout coordinates for outlet tables and rejects cross-outlet updates', function () {
+    $tableA = DiningTable::factory()->for($this->outlet)->for($this->area)->create(['code' => 'IND-10']);
+    $tableB = DiningTable::factory()->for($this->outlet)->for($this->area)->create(['code' => 'IND-11']);
+    $otherTable = DiningTable::factory()->for($this->otherOutlet)->create(['code' => 'OTH-01']);
+
+    withBearerToken($this, $this->adminToken)
+        ->putJson('/api/tables/layout', [
+            'positions' => [
+                ['id' => $tableA->id, 'pos_x' => 320, 'pos_y' => 192],
+                ['id' => $tableB->id, 'pos_x' => 544, 'pos_y' => 336],
+            ],
+        ])
+        ->assertOk()
+        ->assertJsonPath('data.0.pos_x', 320)
+        ->assertJsonPath('data.0.pos_y', 192);
+
+    expect($tableA->fresh()?->pos_x)->toBe(320)
+        ->and($tableA->fresh()?->pos_y)->toBe(192)
+        ->and($tableB->fresh()?->pos_x)->toBe(544)
+        ->and($tableB->fresh()?->pos_y)->toBe(336);
+
+    withBearerToken($this, $this->adminToken)
+        ->putJson('/api/tables/layout', [
+            'positions' => [
+                ['id' => $otherTable->id, 'pos_x' => 100, 'pos_y' => 100],
+            ],
+        ])
+        ->assertStatus(422);
+
+    withBearerToken($this, $this->waiterToken)
+        ->putJson('/api/tables/layout', [
+            'positions' => [
+                ['id' => $tableA->id, 'pos_x' => 100, 'pos_y' => 100],
+            ],
+        ])
+        ->assertForbidden();
+});

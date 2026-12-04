@@ -15,7 +15,7 @@ return [
 
     'default' => env('FILESYSTEM_DISK', 'local'),
 
-    'menu_disk' => env('MENU_PHOTO_DISK', 's3'),
+    'menu_disk' => env('MENU_PHOTO_DISK', 'public'),
 
     /*
     |--------------------------------------------------------------------------

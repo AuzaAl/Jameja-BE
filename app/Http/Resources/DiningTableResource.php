@@ -29,6 +29,8 @@ class DiningTableResource extends JsonResource
             'code' => $this->code,
             'name' => $this->name,
             'capacity' => $this->capacity,
+            'pos_x' => $this->pos_x,
+            'pos_y' => $this->pos_y,
             'status' => $this->status->value,
             'status_label' => $this->status->label(),
             'table_group_id' => $this->table_group_id,

@@ -20,13 +20,15 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
  * @property string $code
  * @property string|null $name
  * @property int $capacity
+ * @property int|null $pos_x
+ * @property int|null $pos_y
  * @property string|null $qr_token
  * @property DiningTableStatus $status
  * @property bool $is_active
  *
  * @use HasFactory<DiningTableFactory>
  */
-#[Fillable(['outlet_id', 'area_id', 'table_group_id', 'code', 'name', 'capacity', 'qr_token', 'status', 'is_active'])]
+#[Fillable(['outlet_id', 'area_id', 'table_group_id', 'code', 'name', 'capacity', 'pos_x', 'pos_y', 'qr_token', 'status', 'is_active'])]
 class DiningTable extends Model
 {
     /** @use HasFactory<DiningTableFactory> */
@@ -104,6 +106,8 @@ class DiningTable extends Model
     {
         return [
             'capacity' => 'integer',
+            'pos_x' => 'integer',
+            'pos_y' => 'integer',
             'table_group_id' => 'integer',
             'status' => DiningTableStatus::class,
             'is_active' => 'boolean',

@@ -97,6 +97,8 @@ Route::prefix('auth')->group(function () {
 
 Route::middleware(['auth:sanctum', 'session.unlocked', 'password.changed'])->group(function () {
     Route::get('/outlets', [OutletController::class, 'index']);
+    Route::put('/outlets/{outlet}', [OutletController::class, 'update'])
+        ->middleware('can:outlets.manage');
 
     // Menu catalog is global across outlets ([06.1], [06.2], [06.3]).
     Route::middleware('can:menu.view')->group(function () {
@@ -239,6 +241,7 @@ Route::middleware(['auth:sanctum', 'session.unlocked', 'password.changed'])->gro
             Route::delete('/areas/{area}', [AreaController::class, 'destroy']);
 
             Route::post('/tables', [DiningTableController::class, 'store']);
+            Route::put('/tables/layout', [DiningTableController::class, 'updateLayout']);
             Route::match(['put', 'patch'], '/tables/{table}', [DiningTableController::class, 'update']);
             Route::delete('/tables/{table}', [DiningTableController::class, 'destroy']);
 

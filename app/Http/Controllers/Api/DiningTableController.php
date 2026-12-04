@@ -9,6 +9,7 @@ use App\Support\ApiResponse;
 use App\Support\OutletContext;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 
@@ -101,6 +102,8 @@ class DiningTableController
                     ->where(fn ($query) => $query->where('outlet_id', $outletId)),
             ],
             'capacity' => ['sometimes', 'integer', 'min:1', 'max:100'],
+            'pos_x' => ['sometimes', 'nullable', 'integer', 'min:0', 'max:10000'],
+            'pos_y' => ['sometimes', 'nullable', 'integer', 'min:0', 'max:10000'],
             'is_active' => ['sometimes', 'boolean'],
         ]);
 
@@ -154,6 +157,8 @@ class DiningTableController
                     ->where(fn ($query) => $query->where('outlet_id', $outletId)),
             ],
             'capacity' => ['sometimes', 'required', 'integer', 'min:1', 'max:100'],
+            'pos_x' => ['sometimes', 'nullable', 'integer', 'min:0', 'max:10000'],
+            'pos_y' => ['sometimes', 'nullable', 'integer', 'min:0', 'max:10000'],
             'is_active' => ['sometimes', 'boolean'],
         ]);
 
@@ -166,6 +171,53 @@ class DiningTableController
         return ApiResponse::success(
             new DiningTableResource($table->refresh()->load('area')),
             'Meja berhasil diperbarui.',
+        );
+    }
+
+    public function updateLayout(Request $request, OutletContext $outletContext): JsonResponse
+    {
+        $outletId = $outletContext->id($request);
+
+        if ($outletId === null) {
+            return ApiResponse::conflict('Pilih outlet terlebih dahulu untuk melanjutkan.');
+        }
+
+        $validated = $request->validate([
+            'positions' => ['required', 'array', 'min:1', 'max:200'],
+            'positions.*.id' => [
+                'required',
+                'integer',
+                Rule::exists('dining_tables', 'id')
+                    ->where(fn ($query) => $query->where('outlet_id', $outletId)),
+            ],
+            'positions.*.pos_x' => ['required', 'integer', 'min:0', 'max:10000'],
+            'positions.*.pos_y' => ['required', 'integer', 'min:0', 'max:10000'],
+        ]);
+
+        /** @var array<int, array{id: int, pos_x: int, pos_y: int}> $positions */
+        $positions = $validated['positions'];
+
+        DB::transaction(function () use ($outletId, $positions): void {
+            foreach ($positions as $entry) {
+                DiningTable::query()
+                    ->where('outlet_id', $outletId)
+                    ->whereKey((int) $entry['id'])
+                    ->update([
+                        'pos_x' => (int) $entry['pos_x'],
+                        'pos_y' => (int) $entry['pos_y'],
+                    ]);
+            }
+        });
+
+        $tables = DiningTable::query()
+            ->where('outlet_id', $outletId)
+            ->with('area')
+            ->orderBy('code')
+            ->get();
+
+        return ApiResponse::success(
+            DiningTableResource::collection($tables),
+            'Tata letak denah meja berhasil disimpan.',
         );
     }
 

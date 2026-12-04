@@ -22,6 +22,7 @@ class OutletResource extends JsonResource
             'slug' => $this->slug,
             'address' => $this->address,
             'phone' => $this->phone,
+            'operating_hours' => $this->operating_hours,
             'timezone' => $this->timezone,
             'is_active' => $this->is_active,
         ];
