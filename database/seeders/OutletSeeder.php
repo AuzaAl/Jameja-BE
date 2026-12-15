@@ -3,6 +3,7 @@
 namespace Database\Seeders;
 
 use App\Enums\DiningTableStatus;
+use App\Enums\OrderStatus;
 use App\Models\Area;
 use App\Models\DiningTable;
 use App\Models\OperationalSetting;
@@ -83,20 +84,45 @@ class OutletSeeder extends Seeder
             for ($number = 1; $number <= $areaData['tables']; $number++) {
                 $code = sprintf('%s-%02d', Str::upper(Str::substr($areaData['name'], 0, 3)), $number);
 
-                DiningTable::updateOrCreate(
-                    [
+                $existing = DiningTable::query()
+                    ->where('outlet_id', $outlet->getKey())
+                    ->where('code', $code)
+                    ->with('activeOrder')
+                    ->first();
+
+                if ($existing === null) {
+                    DiningTable::query()->create([
                         'outlet_id' => $outlet->getKey(),
-                        'code' => $code,
-                    ],
-                    [
                         'area_id' => $area->getKey(),
+                        'code' => $code,
                         'name' => $areaData['name'].' '.$number,
                         'capacity' => $areaData['capacity'],
                         'qr_token' => $outletSlug.'-'.Str::slug($code),
                         'status' => DiningTableStatus::Available,
                         'is_active' => true,
-                    ],
-                );
+                    ]);
+
+                    continue;
+                }
+
+                $updates = [
+                    'area_id' => $area->getKey(),
+                    'name' => $areaData['name'].' '.$number,
+                    'capacity' => $areaData['capacity'],
+                    'qr_token' => $outletSlug.'-'.Str::slug($code),
+                ];
+
+                // Reconcile tables whose status drifted to available while an active order still exists.
+                if ($existing->activeOrder !== null && $existing->status === DiningTableStatus::Available) {
+                    $updates['status'] = match ($existing->activeOrder->status) {
+                        OrderStatus::Preparing => DiningTableStatus::Processing,
+                        OrderStatus::Ready => DiningTableStatus::Ready,
+                        OrderStatus::Served => DiningTableStatus::Payment,
+                        default => DiningTableStatus::Occupied,
+                    };
+                }
+
+                $existing->update($updates);
             }
         }
     }

@@ -5,11 +5,14 @@ namespace App\Services\Tables;
 use App\Enums\DiningTableStatus;
 use App\Enums\OrderStatus;
 use App\Enums\PaymentStatus;
+use App\Enums\ServiceRequestStatus;
 use App\Enums\TableGroupStatus;
+use App\Events\ServiceRequestUpdated;
 use App\Events\TableStatusChanged;
 use App\Models\DiningTable;
 use App\Models\OperationalSetting;
 use App\Models\Order;
+use App\Models\ServiceRequest;
 use App\Models\TableGroup;
 use App\Models\User;
 use App\Services\Payments\PaymentService;
@@ -180,6 +183,27 @@ final class TableSessionService
                 $locked->table_group_id = null;
             }
 
+            $affectedTableIds = array_values(array_unique([
+                (int) $locked->getKey(),
+                ...array_map(fn (array $item): int => (int) $item['table']->getKey(), $otherGroupTables),
+            ]));
+
+            /** @var Collection<int, ServiceRequest> $cancelledRequests */
+            $cancelledRequests = ServiceRequest::query()
+                ->whereIn('dining_table_id', $affectedTableIds)
+                ->where('status', ServiceRequestStatus::Pending->value)
+                ->lockForUpdate()
+                ->get();
+
+            foreach ($cancelledRequests as $pendingRequest) {
+                $pendingRequest->forceFill([
+                    'status' => ServiceRequestStatus::Cancelled,
+                    'handled_by' => $closedBy?->getKey(),
+                    'handled_at' => now(),
+                    'notes' => 'Sesi meja ditutup oleh kasir.',
+                ])->save();
+            }
+
             if ($locked->status !== DiningTableStatus::Available || $locked->isDirty('table_group_id')) {
                 $locked->status = DiningTableStatus::Available;
                 $locked->save();
@@ -190,6 +214,7 @@ final class TableSessionService
                 'previous' => $previous,
                 'changed' => $previous !== DiningTableStatus::Available,
                 'other_group_tables' => $otherGroupTables,
+                'cancelled_requests' => $cancelledRequests,
             ];
         });
 
@@ -203,6 +228,10 @@ final class TableSessionService
             if ($item['previous'] !== DiningTableStatus::Available) {
                 event(new TableStatusChanged($item['table'], $item['previous'], null));
             }
+        }
+
+        foreach ($result['cancelled_requests'] as $cancelledRequest) {
+            event(new ServiceRequestUpdated($cancelledRequest, ServiceRequestStatus::Pending));
         }
 
         return $result['session']?->load(['openedBy', 'closedBy']);

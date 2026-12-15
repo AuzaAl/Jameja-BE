@@ -6,14 +6,17 @@ use App\Enums\DiningTableStatus;
 use App\Enums\OrderItemStatus;
 use App\Enums\OrderStatus;
 use App\Enums\PaymentStatus;
+use App\Enums\ServiceRequestStatus;
 use App\Enums\Station;
 use App\Enums\TableGroupStatus;
 use App\Events\OrderStatusChanged;
+use App\Events\ServiceRequestUpdated;
 use App\Events\TableStatusChanged;
 use App\Events\WaiterOrderReady;
 use App\Models\DiningTable;
 use App\Models\Order;
 use App\Models\OrderItem;
+use App\Models\ServiceRequest;
 use App\Models\TableGroup;
 use App\Models\User;
 use App\Services\Audit\SensitiveActionLogger;
@@ -241,7 +244,7 @@ final class OrderStatusService
 
         $conflict = null;
 
-        /** @var array{order: Order, table: DiningTable, previous_order_status: OrderStatus, previous_table_status: DiningTableStatus, table_changed: bool, other_group_tables: list<array{table: DiningTable, previous: DiningTableStatus}>}|null $result */
+        /** @var array{order: Order, table: DiningTable, previous_order_status: OrderStatus, previous_table_status: DiningTableStatus, table_changed: bool, other_group_tables: list<array{table: DiningTable, previous: DiningTableStatus}>, cancelled_requests: Collection<int, ServiceRequest>}|null $result */
         $result = DB::transaction(function () use ($order, $cancelledBy, &$conflict): ?array {
             $lockedTable = $this->lockTableForOrder($order);
 
@@ -309,6 +312,27 @@ final class OrderStatusService
                 $lockedOrder->table_group_id = null;
             }
 
+            $affectedTableIds = array_values(array_unique([
+                (int) $lockedTable->getKey(),
+                ...array_map(fn (array $item): int => (int) $item['table']->getKey(), $otherGroupTables),
+            ]));
+
+            /** @var Collection<int, ServiceRequest> $cancelledRequests */
+            $cancelledRequests = ServiceRequest::query()
+                ->whereIn('dining_table_id', $affectedTableIds)
+                ->where('status', ServiceRequestStatus::Pending->value)
+                ->lockForUpdate()
+                ->get();
+
+            foreach ($cancelledRequests as $pendingRequest) {
+                $pendingRequest->forceFill([
+                    'status' => ServiceRequestStatus::Cancelled,
+                    'handled_by' => $cancelledBy->getKey(),
+                    'handled_at' => now(),
+                    'notes' => 'Pesanan dibatalkan.',
+                ])->save();
+            }
+
             $lockedOrder->forceFill([
                 'status' => OrderStatus::Cancelled,
                 'closed_by' => $cancelledBy->getKey(),
@@ -329,6 +353,7 @@ final class OrderStatusService
                 'previous_table_status' => $previousTableStatus,
                 'table_changed' => $tableChanged,
                 'other_group_tables' => $otherGroupTables,
+                'cancelled_requests' => $cancelledRequests,
             ];
         });
 
@@ -367,6 +392,10 @@ final class OrderStatusService
             if ($item['previous'] !== DiningTableStatus::Available) {
                 event(new TableStatusChanged($item['table'], $item['previous'], null));
             }
+        }
+
+        foreach ($result['cancelled_requests'] as $cancelledRequest) {
+            event(new ServiceRequestUpdated($cancelledRequest, ServiceRequestStatus::Pending));
         }
 
         return [
