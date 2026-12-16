@@ -225,8 +225,7 @@ it('generates QR metadata and a downloadable SVG for each table ([06.7])', funct
         ->assertJsonPath('data.qr.file_name', 'qr-meja-ind-07.svg')
         ->assertJsonPath('data.qr.payload', function ($payload) use ($table) {
             return is_string($payload)
-                && str_starts_with($payload, 'https://jameja.test/qr?')
-                && str_contains($payload, 'table=IND-07')
+                && str_starts_with($payload, 'https://jameja.test/m/'.$this->outlet->slug.'/IND-07?')
                 && str_contains($payload, 'token='.$table->qr_token);
         })
         ->assertJsonPath('data.qr.svg', fn ($svg) => is_string($svg) && str_contains($svg, '<svg'));
@@ -255,7 +254,7 @@ it('generates and persists a QR token for legacy tables without one ([06.7])', f
     withBearerToken($this, $this->adminToken)
         ->getJson('/api/tables/'.$table->id.'/qr')
         ->assertOk()
-        ->assertJsonPath('data.qr.payload', fn ($payload) => is_string($payload) && str_contains($payload, 'table=IND-08'));
+        ->assertJsonPath('data.qr.payload', fn ($payload) => is_string($payload) && str_contains($payload, '/m/'.$this->outlet->slug.'/IND-08?'));
 
     expect($table->fresh()?->qr_token)->not->toBeNull();
 });
