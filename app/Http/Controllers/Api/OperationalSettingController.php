@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Resources\OperationalSettingResource;
 use App\Models\OperationalSetting;
+use App\Services\Catalog\CatalogCacheService;
 use App\Support\ApiResponse;
 use App\Support\OutletContext;
 use Illuminate\Http\JsonResponse;
@@ -27,8 +28,11 @@ class OperationalSettingController
         );
     }
 
-    public function update(Request $request, OutletContext $outletContext): JsonResponse
-    {
+    public function update(
+        Request $request,
+        OutletContext $outletContext,
+        CatalogCacheService $catalogCache,
+    ): JsonResponse {
         $outletId = $outletContext->id($request);
 
         if ($outletId === null) {
@@ -54,6 +58,27 @@ class OperationalSettingController
             'printer_routing.*.name' => ['required_with:printer_routing', 'string', 'max:120'],
             'printer_routing.*.deviceModel' => ['required_with:printer_routing', 'string', 'max:160'],
             'printer_routing.*.status' => ['required_with:printer_routing', 'in:Online,Offline'],
+            'payment_methods_config' => ['sometimes', 'nullable', 'array', 'max:20'],
+            'payment_methods_config.*.id' => ['required_with:payment_methods_config', 'string', 'max:60'],
+            'payment_methods_config.*.name' => ['required_with:payment_methods_config', 'string', 'max:140'],
+            'payment_methods_config.*.description' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'payment_methods_config.*.icon' => ['required_with:payment_methods_config', 'string', 'max:32'],
+            'payment_methods_config.*.feeBadge' => ['sometimes', 'nullable', 'string', 'max:40'],
+            'payment_methods_config.*.enabled' => ['required_with:payment_methods_config', 'boolean'],
+            'mdr_bearer' => ['sometimes', 'nullable', 'string', 'max:64'],
+            'settlement_account' => ['sometimes', 'nullable', 'array'],
+            'settlement_account.bankName' => ['required_with:settlement_account', 'string', 'max:120'],
+            'settlement_account.accountNumber' => ['required_with:settlement_account', 'string', 'max:60'],
+            'settlement_account.accountHolder' => ['required_with:settlement_account', 'string', 'max:140'],
+            'settlement_account.status' => ['sometimes', 'string', 'max:32'],
+            'settlement_account.pencairanSchedule' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'notification_preferences' => ['sometimes', 'nullable', 'array'],
+            'notification_preferences.lowStock' => ['sometimes', 'boolean'],
+            'notification_preferences.lowStockThreshold' => ['sometimes', 'integer', 'min:1', 'max:500'],
+            'notification_preferences.voidAlert' => ['sometimes', 'boolean'],
+            'notification_preferences.dailyDigest' => ['sometimes', 'boolean'],
+            'notification_preferences.digestChannel' => ['sometimes', 'in:in-app,email'],
+            'wifi_info' => ['sometimes', 'nullable', 'string', 'max:160'],
         ]);
 
         $current = OperationalSetting::forOutlet($outletId);
@@ -92,8 +117,25 @@ class OperationalSettingController
                 'printer_routing' => array_key_exists('printer_routing', $validated)
                     ? $validated['printer_routing']
                     : $current->printer_routing,
+                'payment_methods_config' => array_key_exists('payment_methods_config', $validated)
+                    ? $validated['payment_methods_config']
+                    : $current->payment_methods_config,
+                'mdr_bearer' => array_key_exists('mdr_bearer', $validated)
+                    ? $validated['mdr_bearer']
+                    : $current->mdr_bearer,
+                'settlement_account' => array_key_exists('settlement_account', $validated)
+                    ? $validated['settlement_account']
+                    : $current->settlement_account,
+                'notification_preferences' => array_key_exists('notification_preferences', $validated)
+                    ? $validated['notification_preferences']
+                    : $current->notification_preferences,
+                'wifi_info' => array_key_exists('wifi_info', $validated)
+                    ? $validated['wifi_info']
+                    : $current->wifi_info,
             ],
         );
+
+        $catalogCache->invalidate();
 
         return ApiResponse::success(
             new OperationalSettingResource($setting),

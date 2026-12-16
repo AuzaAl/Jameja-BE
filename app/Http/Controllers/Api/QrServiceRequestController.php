@@ -2,8 +2,10 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Enums\ServiceRequestStatus;
 use App\Enums\ServiceRequestType;
 use App\Http\Resources\ServiceRequestResource;
+use App\Models\ServiceRequest;
 use App\Services\Qr\QrContext;
 use App\Services\ServiceRequests\ServiceRequestService;
 use App\Support\ApiResponse;
@@ -28,6 +30,42 @@ class QrServiceRequestController
         QrContext $context,
     ): JsonResponse {
         return $this->create($token, $request, $service, $context, ServiceRequestType::RequestBill);
+    }
+
+    public function cancel(
+        string $token,
+        ServiceRequest $serviceRequest,
+        Request $request,
+        QrContext $context,
+    ): JsonResponse {
+        $table = $context->findTable($token);
+
+        if ($table === null) {
+            return ApiResponse::notFound('QR meja tidak ditemukan.');
+        }
+
+        if ($serviceRequest->dining_table_id !== $table->id) {
+            return ApiResponse::notFound('Permintaan layanan tidak ditemukan untuk meja ini.');
+        }
+
+        if ($mismatch = $context->resolveSessionHeader($request, $context->activeOrder($table))) {
+            return $mismatch;
+        }
+
+        if ($serviceRequest->status !== ServiceRequestStatus::Pending) {
+            return ApiResponse::conflict('Permintaan layanan sudah diproses dan tidak dapat dibatalkan.');
+        }
+
+        $serviceRequest->forceFill([
+            'status' => ServiceRequestStatus::Cancelled,
+            'handled_at' => now(),
+            'resolution_notes' => 'Dibatalkan oleh tamu dari layar QR.',
+        ])->save();
+
+        return ApiResponse::success(
+            new ServiceRequestResource($serviceRequest->refresh()),
+            'Panggilan berhasil dibatalkan.',
+        );
     }
 
     private function create(

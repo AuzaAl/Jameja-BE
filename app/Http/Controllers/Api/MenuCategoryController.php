@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Enums\Station;
 use App\Http\Resources\MenuCategoryResource;
 use App\Models\MenuCategory;
+use App\Services\Catalog\CatalogCacheService;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -38,12 +39,13 @@ class MenuCategoryController
         );
     }
 
-    public function store(Request $request): JsonResponse
+    public function store(Request $request, CatalogCacheService $catalogCache): JsonResponse
     {
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
             'slug' => ['nullable', 'string', 'max:255', 'alpha_dash'],
             'station' => ['sometimes', Rule::enum(Station::class)],
+            'icon' => ['sometimes', 'nullable', 'string', 'max:40'],
             'sort_order' => ['sometimes', 'integer', 'min:0'],
             'is_active' => ['sometimes', 'boolean'],
         ]);
@@ -55,6 +57,7 @@ class MenuCategoryController
         $validated['is_active'] = $request->boolean('is_active', true);
 
         $category = MenuCategory::query()->create($validated)->loadCount('menus');
+        $catalogCache->invalidate();
 
         return ApiResponse::created(
             new MenuCategoryResource($category),
@@ -62,12 +65,13 @@ class MenuCategoryController
         );
     }
 
-    public function update(Request $request, MenuCategory $category): JsonResponse
+    public function update(Request $request, MenuCategory $category, CatalogCacheService $catalogCache): JsonResponse
     {
         $validated = $request->validate([
             'name' => ['sometimes', 'required', 'string', 'max:255'],
             'slug' => ['sometimes', 'nullable', 'string', 'max:255', 'alpha_dash'],
             'station' => ['sometimes', Rule::enum(Station::class)],
+            'icon' => ['sometimes', 'nullable', 'string', 'max:40'],
             'sort_order' => ['sometimes', 'integer', 'min:0'],
             'is_active' => ['sometimes', 'boolean'],
         ]);
@@ -84,6 +88,7 @@ class MenuCategoryController
         }
 
         $category->update($validated);
+        $catalogCache->invalidate();
 
         return ApiResponse::success(
             new MenuCategoryResource($category->refresh()->loadCount('menus')),
@@ -91,7 +96,7 @@ class MenuCategoryController
         );
     }
 
-    public function destroy(MenuCategory $category): JsonResponse
+    public function destroy(MenuCategory $category, CatalogCacheService $catalogCache): JsonResponse
     {
         if ($category->menus()->exists()) {
             return ApiResponse::conflict(
@@ -100,6 +105,7 @@ class MenuCategoryController
         }
 
         $category->delete();
+        $catalogCache->invalidate();
 
         return ApiResponse::noContent('Kategori menu berhasil dihapus.');
     }

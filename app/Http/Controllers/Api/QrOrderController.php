@@ -3,7 +3,9 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Resources\QrOrderResource;
+use App\Models\OperationalSetting;
 use App\Services\Orders\OrderService;
+use App\Services\Promos\VoucherService;
 use App\Services\Qr\QrContext;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
@@ -16,6 +18,7 @@ class QrOrderController
         Request $request,
         OrderService $orders,
         QrContext $context,
+        VoucherService $voucherService,
     ): JsonResponse {
         $table = $context->findTable($token);
 
@@ -43,7 +46,11 @@ class QrOrderController
             );
         }
 
-        if (! (bool) config('tables.auto_open_session_on_qr', false)) {
+        $setting = OperationalSetting::forOutlet((int) $table->outlet_id);
+        $autoOpenEnabled = (bool) $setting->auto_open_session_on_qr
+            || (bool) config('tables.auto_open_session_on_qr', false);
+
+        if (! $autoOpenEnabled) {
             return ApiResponse::error(
                 'Pembuatan sesi otomatis lewat QR sedang dinonaktifkan.',
                 409,
@@ -55,6 +62,7 @@ class QrOrderController
 
         $validated = $request->validate([
             'notes' => ['sometimes', 'nullable', 'string', 'max:1000'],
+            'voucher_code' => ['sometimes', 'nullable', 'string', 'max:32'],
             'items' => ['required', 'array', 'min:1', 'max:50'],
             'items.*.menu_id' => ['required', 'integer', 'exists:menus,id'],
             'items.*.quantity' => ['required', 'integer', 'min:1', 'max:99'],
@@ -69,6 +77,12 @@ class QrOrderController
             notes: isset($validated['notes']) ? (string) $validated['notes'] : null,
         );
 
+        $voucherCode = trim((string) ($validated['voucher_code'] ?? ''));
+        if ($voucherCode !== '') {
+            $order = $voucherService->applyToOrder($order, $voucherCode);
+            $order->load(['items' => fn ($query) => $query->whereNull('voided_at')->orderBy('id')]);
+        }
+
         return ApiResponse::created([
             'order' => new QrOrderResource($order),
         ], sprintf('Pesanan %s berhasil dibuat lewat QR.', $order->code));
@@ -79,6 +93,7 @@ class QrOrderController
         Request $request,
         OrderService $orders,
         QrContext $context,
+        VoucherService $voucherService,
     ): JsonResponse {
         $table = $context->findTable($token);
 
@@ -101,6 +116,7 @@ class QrOrderController
         }
 
         $validated = $request->validate([
+            'voucher_code' => ['sometimes', 'nullable', 'string', 'max:32'],
             'items' => ['required', 'array', 'min:1', 'max:50'],
             'items.*.menu_id' => ['required', 'integer', 'exists:menus,id'],
             'items.*.quantity' => ['required', 'integer', 'min:1', 'max:99'],
@@ -108,6 +124,12 @@ class QrOrderController
         ]);
 
         $updatedOrder = $orders->addItems($activeSession, $validated['items']);
+
+        $voucherCode = trim((string) ($validated['voucher_code'] ?? ''));
+        if ($voucherCode !== '') {
+            $updatedOrder = $voucherService->applyToOrder($updatedOrder, $voucherCode);
+            $updatedOrder->load(['items' => fn ($query) => $query->whereNull('voided_at')->orderBy('id')]);
+        }
 
         return ApiResponse::success([
             'order' => new QrOrderResource($updatedOrder),

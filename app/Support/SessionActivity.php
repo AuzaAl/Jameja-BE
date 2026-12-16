@@ -2,6 +2,7 @@
 
 namespace App\Support;
 
+use App\Models\OperationalSetting;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Laravel\Sanctum\PersonalAccessToken;
@@ -35,6 +36,18 @@ final class SessionActivity
     public function isLocked(Request $request): bool
     {
         $minutes = (int) config('auth.session_lock_minutes', 15);
+        $token = $this->accessToken($request);
+        $outletId = $token !== null ? $token->getAttribute('outlet_id') : $request->user()?->outlet_id;
+
+        if (is_numeric($outletId) && (int) $outletId > 0) {
+            $outletMinutes = OperationalSetting::query()
+                ->where('outlet_id', (int) $outletId)
+                ->value('auto_lock_minutes');
+
+            if (is_numeric($outletMinutes) && (int) $outletMinutes > 0) {
+                $minutes = (int) $outletMinutes;
+            }
+        }
 
         if ($minutes <= 0) {
             return false;

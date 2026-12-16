@@ -3,9 +3,13 @@
 namespace App\Http\Controllers\Api;
 
 use App\Enums\DiningTableStatus;
+use App\Enums\ServiceRequestStatus;
 use App\Http\Resources\QrOrderResource;
 use App\Http\Resources\QrPaymentResource;
 use App\Http\Resources\QrTableResource;
+use App\Http\Resources\ServiceRequestResource;
+use App\Models\OperationalSetting;
+use App\Models\ServiceRequest;
 use App\Services\Qr\QrContext;
 use App\Services\Tables\TableSessionService;
 use App\Support\ApiResponse;
@@ -39,11 +43,34 @@ class QrSessionController
         }
 
         $latestPayment = $session?->payments()->latest('id')->first();
+        $setting = OperationalSetting::forOutlet((int) $table->outlet_id);
+        $pendingRequests = ServiceRequest::query()
+            ->where('dining_table_id', $table->id)
+            ->where('status', ServiceRequestStatus::Pending->value)
+            ->latest('id')
+            ->get();
 
         return ApiResponse::success([
             'table' => new QrTableResource($table),
+            'outlet' => $table->outlet !== null ? [
+                'id' => $table->outlet->id,
+                'name' => $table->outlet->name,
+                'slug' => $table->outlet->slug,
+                'address' => $table->outlet->address,
+                'phone' => $table->outlet->phone,
+                'operating_hours' => $table->outlet->operating_hours,
+            ] : null,
+            'settings' => [
+                'tax_percent' => (float) $setting->tax_percent,
+                'service_charge_percent' => (float) $setting->service_charge_percent,
+                'rounding_increment' => (int) $setting->rounding_increment,
+                'pay_at_end' => (bool) $setting->pay_at_end,
+                'enabled_payment_methods' => $setting->enabledCustomerMethods(),
+                'wifi_info' => $setting->wifi_info,
+            ],
             'session' => $session !== null ? new QrOrderResource($session) : null,
             'latest_payment' => $latestPayment !== null ? new QrPaymentResource($latestPayment) : null,
+            'pending_service_requests' => ServiceRequestResource::collection($pendingRequests),
         ], 'Status sesi meja.');
     }
 
@@ -81,7 +108,11 @@ class QrSessionController
             ], 'Sesi meja sudah aktif.');
         }
 
-        if (! (bool) config('tables.auto_open_session_on_qr', false)) {
+        $setting = OperationalSetting::forOutlet((int) $table->outlet_id);
+        $autoOpenEnabled = (bool) $setting->auto_open_session_on_qr
+            || (bool) config('tables.auto_open_session_on_qr', false);
+
+        if (! $autoOpenEnabled) {
             return ApiResponse::error(
                 'Pembuatan sesi otomatis lewat QR sedang dinonaktifkan.',
                 409,

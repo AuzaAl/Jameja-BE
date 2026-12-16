@@ -207,6 +207,14 @@ class ReportController
 
     private function outletId(Request $request, OutletContext $outletContext): ?int
     {
+        if ($request->filled('outlet_id')) {
+            $requestedId = $request->integer('outlet_id');
+            $user = $request->user();
+            if ($requestedId > 0 && $user !== null && $user->canAccessOutlet($requestedId)) {
+                return $requestedId;
+            }
+        }
+
         return $outletContext->id($request);
     }
 

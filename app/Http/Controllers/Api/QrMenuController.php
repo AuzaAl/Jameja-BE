@@ -2,17 +2,20 @@
 
 namespace App\Http\Controllers\Api;
 
-use App\Http\Resources\QrMenuResource;
 use App\Http\Resources\QrTableResource;
-use App\Models\MenuCategory;
+use App\Models\OperationalSetting;
+use App\Services\Catalog\CatalogCacheService;
 use App\Services\Qr\QrContext;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 
 class QrMenuController
 {
-    public function index(string $token, QrContext $context): JsonResponse
-    {
+    public function index(
+        string $token,
+        QrContext $context,
+        CatalogCacheService $catalogCache,
+    ): JsonResponse {
         $table = $context->findTable($token);
 
         if ($table === null) {
@@ -23,22 +26,28 @@ class QrMenuController
             return ApiResponse::conflict('Meja sedang tidak aktif.');
         }
 
-        $categories = MenuCategory::query()
-            ->where('is_active', true)
-            ->with(['menus' => fn ($query) => $query->orderBy('name')])
-            ->orderBy('sort_order')
-            ->orderBy('name')
-            ->get();
+        $setting = OperationalSetting::forOutlet((int) $table->outlet_id);
 
         return ApiResponse::success([
             'table' => new QrTableResource($table),
-            'categories' => $categories->map(fn (MenuCategory $category): array => [
-                'id' => $category->id,
-                'name' => $category->name,
-                'slug' => $category->slug,
-                'sort_order' => $category->sort_order,
-                'menus' => QrMenuResource::collection($category->menus),
-            ])->values(),
+            'outlet' => $table->outlet !== null ? [
+                'id' => $table->outlet->id,
+                'name' => $table->outlet->name,
+                'slug' => $table->outlet->slug,
+                'address' => $table->outlet->address,
+                'phone' => $table->outlet->phone,
+                'operating_hours' => $table->outlet->operating_hours,
+            ] : null,
+            'settings' => [
+                'tax_percent' => (float) $setting->tax_percent,
+                'service_charge_percent' => (float) $setting->service_charge_percent,
+                'rounding_increment' => (int) $setting->rounding_increment,
+                'pay_at_end' => (bool) $setting->pay_at_end,
+                'enabled_payment_methods' => $setting->enabledCustomerMethods(),
+                'wifi_info' => $setting->wifi_info,
+            ],
+            'promos' => $catalogCache->activePromoBanners((int) $table->outlet_id),
+            'categories' => $catalogCache->qrCategories(),
         ], 'Menu untuk meja ini.');
     }
 }

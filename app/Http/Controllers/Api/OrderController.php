@@ -55,7 +55,7 @@ class OrderController
 
         $orders = Order::query()
             ->where('outlet_id', $outletId)
-            ->with(['diningTable', 'openedBy'])
+            ->with(['diningTable', 'openedBy', 'payments'])
             ->with(['items' => function ($query) use ($itemStation): void {
                 $query->when(
                     $itemStation !== null,

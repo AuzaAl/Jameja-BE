@@ -3,6 +3,7 @@
 namespace App\Services\Printing;
 
 use App\Enums\PaymentStatus;
+use App\Models\OperationalSetting;
 use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\Payment;
@@ -81,7 +82,8 @@ final class ReceiptPrinter
      */
     public function buildPayload(Order $order, ?Payment $payment = null): array
     {
-        $order->loadMissing(['items', 'diningTable', 'openedBy']);
+        $order->loadMissing(['items', 'diningTable', 'openedBy', 'outlet']);
+        $setting = OperationalSetting::forOutlet((int) $order->outlet_id);
 
         $ticketId = $payment !== null
             ? $this->receiptId($order, $payment)
@@ -95,6 +97,15 @@ final class ReceiptPrinter
             'ticket_id' => $ticketId,
             'type' => $payment !== null ? 'receipt' : 'guest_check',
             'template' => (string) config('printing.templates.receipt'),
+            'outlet' => [
+                'id' => $order->outlet?->getKey(),
+                'name' => PrintSanitizer::text($order->outlet !== null ? $order->outlet->name : 'JaMeja'),
+                'address' => PrintSanitizer::text($order->outlet?->address),
+                'phone' => PrintSanitizer::text($order->outlet?->phone),
+                'receipt_contact' => PrintSanitizer::text($setting->receipt_contact),
+                'receipt_header' => PrintSanitizer::text($setting->receipt_header),
+                'receipt_footer' => PrintSanitizer::text($setting->receipt_footer),
+            ],
             'printer' => [
                 'type' => (string) config('printing.printer.type'),
                 'width' => (string) config('printing.printer.width'),

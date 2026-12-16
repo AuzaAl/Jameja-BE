@@ -109,7 +109,7 @@ class DiningTableController
 
         $validated['outlet_id'] = $outletId;
         $validated['capacity'] = $validated['capacity'] ?? 2;
-        $validated['qr_token'] = Str::uuid()->toString();
+        $validated['qr_token'] = Str::lower(Str::random(12));
         $validated['status'] = DiningTableStatus::Available;
         $validated['is_active'] = $request->boolean('is_active', true);
 

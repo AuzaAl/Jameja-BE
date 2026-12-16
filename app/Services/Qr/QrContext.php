@@ -18,7 +18,7 @@ final class QrContext
         /** @var DiningTable|null $table */
         $table = DiningTable::query()
             ->where('qr_token', $token)
-            ->with(['area', 'tableGroup'])
+            ->with(['area', 'tableGroup', 'outlet'])
             ->first();
 
         return $table;

@@ -2,8 +2,10 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Events\MenuAvailabilityChanged;
 use App\Http\Resources\MenuResource;
 use App\Models\Menu;
+use App\Services\Catalog\CatalogCacheService;
 use App\Services\Storage\MenuPhotoStorage;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
@@ -43,7 +45,7 @@ class MenuController
         );
     }
 
-    public function store(Request $request): JsonResponse
+    public function store(Request $request, CatalogCacheService $catalogCache): JsonResponse
     {
         $categoryId = $request->integer('menu_category_id');
 
@@ -55,14 +57,18 @@ class MenuController
                 'max:255',
                 Rule::unique('menus')->where(fn ($query) => $query->where('menu_category_id', $categoryId)),
             ],
+            'sku' => ['sometimes', 'nullable', 'string', 'max:40'],
             'description' => ['nullable', 'string', 'max:2000'],
             'price' => ['required', 'integer', 'min:0', 'max:100000000'],
+            'cost_price' => ['sometimes', 'integer', 'min:0', 'max:100000000'],
             'is_available' => ['sometimes', 'boolean'],
         ]);
 
         $validated['is_available'] = $request->boolean('is_available', true);
+        $validated['cost_price'] = (int) ($validated['cost_price'] ?? 0);
 
         $menu = Menu::query()->create($validated)->load('category');
+        $catalogCache->invalidate();
 
         return ApiResponse::created(
             new MenuResource($menu),
@@ -70,7 +76,7 @@ class MenuController
         );
     }
 
-    public function update(Request $request, Menu $menu): JsonResponse
+    public function update(Request $request, Menu $menu, CatalogCacheService $catalogCache): JsonResponse
     {
         if ($request->has('menu_category_id') && ! $request->has('name')) {
             $request->merge(['name' => $menu->name]);
@@ -89,8 +95,10 @@ class MenuController
                     ->where(fn ($query) => $query->where('menu_category_id', $categoryId))
                     ->ignore($menu->id),
             ],
+            'sku' => ['sometimes', 'nullable', 'string', 'max:40'],
             'description' => ['sometimes', 'nullable', 'string', 'max:2000'],
             'price' => ['sometimes', 'required', 'integer', 'min:0', 'max:100000000'],
+            'cost_price' => ['sometimes', 'integer', 'min:0', 'max:100000000'],
             'is_available' => ['sometimes', 'boolean'],
         ]);
 
@@ -99,6 +107,7 @@ class MenuController
         }
 
         $menu->update($validated);
+        $catalogCache->invalidate();
 
         return ApiResponse::success(
             new MenuResource($menu->refresh()->load('category')),
@@ -106,7 +115,7 @@ class MenuController
         );
     }
 
-    public function updateAvailability(Request $request, Menu $menu): JsonResponse
+    public function updateAvailability(Request $request, Menu $menu, CatalogCacheService $catalogCache): JsonResponse
     {
         $validated = $request->validate([
             'is_available' => ['required', 'boolean'],
@@ -115,6 +124,8 @@ class MenuController
         $menu->update([
             'is_available' => (bool) $validated['is_available'],
         ]);
+        $catalogCache->invalidate();
+        MenuAvailabilityChanged::dispatch($menu->refresh());
 
         return ApiResponse::success(
             new MenuResource($menu->refresh()->load('category')),
@@ -122,10 +133,11 @@ class MenuController
         );
     }
 
-    public function destroy(Menu $menu, MenuPhotoStorage $photoStorage): JsonResponse
+    public function destroy(Menu $menu, MenuPhotoStorage $photoStorage, CatalogCacheService $catalogCache): JsonResponse
     {
         $photoStorage->delete($menu->photo_path);
         $menu->delete();
+        $catalogCache->invalidate();
 
         return ApiResponse::noContent('Menu berhasil dihapus.');
     }
@@ -134,6 +146,7 @@ class MenuController
         Request $request,
         Menu $menu,
         MenuPhotoStorage $photoStorage,
+        CatalogCacheService $catalogCache,
     ): JsonResponse {
         $request->validate([
             'photo' => ['required', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
@@ -152,6 +165,7 @@ class MenuController
 
         $menu->update(['photo_path' => $path]);
         $photoStorage->delete($oldPath);
+        $catalogCache->invalidate();
 
         return ApiResponse::success(
             new MenuResource($menu->refresh()->load('category')),
@@ -159,10 +173,11 @@ class MenuController
         );
     }
 
-    public function destroyPhoto(Menu $menu, MenuPhotoStorage $photoStorage): JsonResponse
+    public function destroyPhoto(Menu $menu, MenuPhotoStorage $photoStorage, CatalogCacheService $catalogCache): JsonResponse
     {
         $photoStorage->delete($menu->photo_path);
         $menu->update(['photo_path' => null]);
+        $catalogCache->invalidate();
 
         return ApiResponse::success(
             new MenuResource($menu->refresh()->load('category')),

@@ -14,13 +14,30 @@ class TableQrService
 {
     public function payload(DiningTable $table): string
     {
+        $table->loadMissing('outlet');
         $baseUrl = rtrim((string) config('qr.base_url'), '/');
-        $separator = str_contains($baseUrl, '?') ? '&' : '?';
+        $frontendOrigin = rtrim((string) config('app.url', 'http://localhost'), '/');
 
-        return $baseUrl.$separator.http_build_query([
-            'table' => $table->code,
-            'token' => $this->token($table),
-        ], '', '&', PHP_QUERY_RFC3986);
+        // Ambil origin dari QR_BASE_URL (default sudah mengarah ke FRONTEND_URL/qr).
+        $parsedBase = parse_url($baseUrl);
+        if (is_array($parsedBase) && isset($parsedBase['scheme'], $parsedBase['host'])) {
+            $port = isset($parsedBase['port']) ? ':'.$parsedBase['port'] : '';
+            $frontendOrigin = $parsedBase['scheme'].'://'.$parsedBase['host'].$port;
+        }
+
+        $outlet = $table->outlet;
+        $outletSlug = $outlet !== null ? $outlet->slug : 'outlet';
+        $tableCode = rawurlencode($table->code);
+
+        return sprintf(
+            '%s/m/%s/%s?%s',
+            $frontendOrigin,
+            rawurlencode($outletSlug),
+            $tableCode,
+            http_build_query([
+                'token' => $this->token($table),
+            ], '', '&', PHP_QUERY_RFC3986),
+        );
     }
 
     public function svg(DiningTable $table): string
@@ -55,7 +72,7 @@ class TableQrService
 
     public function rotate(DiningTable $table): string
     {
-        $token = Str::uuid()->toString();
+        $token = Str::lower(Str::random(12));
         $table->forceFill(['qr_token' => $token])->save();
 
         return $token;

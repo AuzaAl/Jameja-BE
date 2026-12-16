@@ -17,15 +17,21 @@ use App\Http\Controllers\Api\MenuCategoryController;
 use App\Http\Controllers\Api\MenuController;
 use App\Http\Controllers\Api\OperationalSettingController;
 use App\Http\Controllers\Api\OrderController;
+use App\Http\Controllers\Api\OrderReceiptEmailController;
+use App\Http\Controllers\Api\OutletConfigController;
 use App\Http\Controllers\Api\OutletController;
 use App\Http\Controllers\Api\PaymentController;
 use App\Http\Controllers\Api\PaymentWebhookController;
 use App\Http\Controllers\Api\PrintController;
+use App\Http\Controllers\Api\PromoBannerController;
 use App\Http\Controllers\Api\QrMenuController;
+use App\Http\Controllers\Api\QrNotificationController;
 use App\Http\Controllers\Api\QrOrderController;
 use App\Http\Controllers\Api\QrPaymentController;
+use App\Http\Controllers\Api\QrResolveController;
 use App\Http\Controllers\Api\QrServiceRequestController;
 use App\Http\Controllers\Api\QrSessionController;
+use App\Http\Controllers\Api\QrVoucherController;
 use App\Http\Controllers\Api\ReportController;
 use App\Http\Controllers\Api\RolePermissionController;
 use App\Http\Controllers\Api\SensitiveActionController;
@@ -35,6 +41,7 @@ use App\Http\Controllers\Api\StaffUserController;
 use App\Http\Controllers\Api\StationController;
 use App\Http\Controllers\Api\TableGroupController;
 use App\Http\Controllers\Api\TableSessionController;
+use App\Http\Controllers\Api\VoucherController;
 use App\Http\Resources\UserResource;
 use App\Support\ApiResponse;
 use Illuminate\Http\Request;
@@ -49,12 +56,26 @@ Route::get('/health', fn () => ApiResponse::success(
 Route::post('/webhooks/payment', PaymentWebhookController::class)
     ->middleware('throttle:payment-webhook');
 
-// Public QR entry: customer menu, session status, and QRIS self-service payment.
+// Public QR entry: standard semantic resolver (/m/{outlet}/{table}), menu, session, voucher, notifications, and QRIS.
+Route::get('/qr/resolve/{outletSlug}/{tableCode}', [QrResolveController::class, 'resolve'])
+    ->middleware('throttle:qr');
+Route::get('/qr/token/{token}/resolve', [QrResolveController::class, 'resolveToken'])
+    ->middleware('throttle:qr');
 Route::get('/qr/{token}/menu', [QrMenuController::class, 'index'])
     ->middleware('throttle:qr');
 Route::get('/qr/{token}/session', [QrSessionController::class, 'show'])
     ->middleware('throttle:qr');
 Route::post('/qr/{token}/session', [QrSessionController::class, 'store'])
+    ->middleware('throttle:qr');
+Route::get('/qr/{token}/notifications', [QrNotificationController::class, 'index'])
+    ->middleware('throttle:qr');
+Route::post('/qr/{token}/vouchers/validate', [QrVoucherController::class, 'validateCode'])
+    ->middleware('throttle:qr');
+Route::post('/qr/{token}/orders/voucher', [QrVoucherController::class, 'applyToSession'])
+    ->middleware('throttle:qr');
+Route::delete('/qr/{token}/orders/voucher', [QrVoucherController::class, 'removeFromSession'])
+    ->middleware('throttle:qr');
+Route::post('/qr/{token}/receipt/email', [OrderReceiptEmailController::class, 'sendForQr'])
     ->middleware('throttle:qr');
 Route::post('/qr/{token}/payments/qris', [QrPaymentController::class, 'store'])
     ->middleware(['throttle:qr', 'idempotency:required']);
@@ -68,10 +89,13 @@ Route::post('/qr/{token}/orders', [QrOrderController::class, 'store'])
 Route::post('/qr/{token}/orders/items', [QrOrderController::class, 'addItems'])
     ->middleware(['throttle:qr', 'idempotency:required']);
 
-// Public QR service requests: call waiter and request bill ([11.15], [11.16]).
+// Public QR service requests: call waiter, request bill, and cancel pending call ([11.15], [11.16]).
 Route::post('/qr/{token}/call-waiter', [QrServiceRequestController::class, 'callWaiter'])
     ->middleware('throttle:qr');
 Route::post('/qr/{token}/request-bill', [QrServiceRequestController::class, 'requestBill'])
+    ->middleware('throttle:qr');
+Route::delete('/qr/{token}/service-requests/{serviceRequest}', [QrServiceRequestController::class, 'cancel'])
+    ->whereNumber('serviceRequest')
     ->middleware('throttle:qr');
 
 Route::prefix('auth')->group(function () {
@@ -131,6 +155,34 @@ Route::middleware(['auth:sanctum', 'session.unlocked', 'password.changed'])->gro
 
     // Domain endpoints scoped to an outlet:
     Route::middleware('outlet.selected')->group(function () {
+        // Read-only outlet operational config for all authenticated staff (POS/Waiter/KDS/Admin)
+        Route::get('/outlet/config', [OutletConfigController::class, 'show']);
+
+        // Promo banners & voucher CMS + POS voucher validation/application
+        Route::get('/promos', [PromoBannerController::class, 'index'])
+            ->middleware('can:menu.view');
+        Route::get('/vouchers', [VoucherController::class, 'index'])
+            ->middleware('can:menu.view');
+        Route::post('/vouchers/validate', [VoucherController::class, 'validateCode'])
+            ->middleware('can:orders.view');
+        Route::post('/orders/{order}/voucher', [VoucherController::class, 'applyToOrder'])
+            ->middleware('can:orders.edit');
+        Route::delete('/orders/{order}/voucher', [VoucherController::class, 'removeFromOrder'])
+            ->middleware('can:orders.edit');
+        Route::post('/orders/{order}/email-receipt', [OrderReceiptEmailController::class, 'sendForStaff'])
+            ->middleware('can:orders.view');
+
+        Route::middleware('can:menu.manage')->group(function () {
+            Route::post('/promos', [PromoBannerController::class, 'store']);
+            Route::match(['put', 'patch'], '/promos/{promoBanner}', [PromoBannerController::class, 'update']);
+            Route::post('/promos/{promoBanner}/image', [PromoBannerController::class, 'uploadImage']);
+            Route::delete('/promos/{promoBanner}', [PromoBannerController::class, 'destroy']);
+
+            Route::post('/vouchers', [VoucherController::class, 'store']);
+            Route::match(['put', 'patch'], '/vouchers/{voucher}', [VoucherController::class, 'update']);
+            Route::delete('/vouchers/{voucher}', [VoucherController::class, 'destroy']);
+        });
+
         // Areas & tables ([06.6])
         Route::middleware('can:tables.view')->group(function () {
             Route::get('/areas', [AreaController::class, 'index']);
@@ -223,6 +275,9 @@ Route::middleware(['auth:sanctum', 'session.unlocked', 'password.changed'])->gro
         Route::middleware('can:outlets.manage')->group(function () {
             Route::get('/settings/operational', [OperationalSettingController::class, 'show']);
             Route::put('/settings/operational', [OperationalSettingController::class, 'update']);
+            Route::get('/settings/gateway', [OutletConfigController::class, 'gateway']);
+            Route::post('/settings/gateway/test-webhook', [OutletConfigController::class, 'testWebhook']);
+            Route::get('/system/health-summary', [OutletConfigController::class, 'systemHealth']);
             Route::post('/printing/test', [PrintController::class, 'testAgent']);
 
             Route::put('/roles/matrix', [RolePermissionController::class, 'update']);
