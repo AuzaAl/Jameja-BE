@@ -1,0 +1,35 @@
+# Production-ready runtime for JaMeja POS API (FrankenPHP — multi-worker, no artisan serve)
+FROM dunglas/frankenphp:1-php8.4-alpine
+
+WORKDIR /app
+
+RUN install-php-extensions \
+    pdo_pgsql \
+    pgsql \
+    redis \
+    pcntl \
+    posix \
+    bcmath \
+    intl \
+    opcache \
+    zip \
+    gd
+
+COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
+
+COPY composer.json composer.lock ./
+RUN composer install --no-dev --no-interaction --prefer-dist --optimize-autoloader --no-scripts
+
+COPY . .
+
+RUN php artisan package:discover --ansi \
+    && chown -R www-data:www-data storage bootstrap/cache
+
+ENV APP_ENV=production \
+    APP_DEBUG=false \
+    SERVER_NAME=:8000 \
+    CADDY_GLOBAL_OPTIONS="auto_https off"
+
+EXPOSE 8000
+
+CMD ["frankenphp", "php-server", "--root=/app/public", "--listen=:8000"]

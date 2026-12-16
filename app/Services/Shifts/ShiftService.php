@@ -3,6 +3,7 @@
 namespace App\Services\Shifts;
 
 use App\Enums\ShiftStatus;
+use App\Jobs\SendShiftSummaryEmailJob;
 use App\Models\Order;
 use App\Models\Outlet;
 use App\Models\Payment;
@@ -132,6 +133,8 @@ final class ShiftService
 
             return $lockedShift->refresh();
         });
+
+        SendShiftSummaryEmailJob::dispatch((int) $closedShift->id);
 
         return $closedShift->load(['openedBy', 'closedBy']);
     }

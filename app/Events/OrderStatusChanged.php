@@ -7,6 +7,7 @@ use App\Enums\Station;
 use App\Events\Concerns\BroadcastsOnRealtimeQueue;
 use App\Models\Order;
 use App\Support\RealtimeChannels;
+use Illuminate\Broadcasting\Channel;
 use Illuminate\Broadcasting\InteractsWithSockets;
 use Illuminate\Broadcasting\PrivateChannel;
 use Illuminate\Contracts\Broadcasting\ShouldBroadcast;
@@ -26,7 +27,7 @@ class OrderStatusChanged implements ShouldBroadcast
     ) {}
 
     /**
-     * @return array<int, PrivateChannel>
+     * @return array<int, Channel>
      */
     public function broadcastOn(): array
     {
@@ -39,6 +40,10 @@ class OrderStatusChanged implements ShouldBroadcast
         foreach ($stations as $station) {
             $station = $station instanceof Station ? $station : Station::from((string) $station);
             $channels[] = new PrivateChannel(RealtimeChannels::station($this->order->outlet_id, $station));
+        }
+
+        if (is_string($this->order->qr_session_token) && $this->order->qr_session_token !== '') {
+            $channels[] = new Channel(RealtimeChannels::qrSession($this->order->qr_session_token));
         }
 
         return $channels;

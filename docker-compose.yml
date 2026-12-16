@@ -116,6 +116,19 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  scheduler:
+    <<: *app
+    container_name: jameja-scheduler
+    command: php artisan schedule:work
+    depends_on:
+      init:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
   pulse:
     <<: *app
     container_name: jameja-pulse

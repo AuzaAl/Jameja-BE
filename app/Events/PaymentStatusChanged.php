@@ -9,6 +9,7 @@ use App\Http\Resources\PaymentResource;
 use App\Models\Order;
 use App\Models\Payment;
 use App\Support\RealtimeChannels;
+use Illuminate\Broadcasting\Channel;
 use Illuminate\Broadcasting\InteractsWithSockets;
 use Illuminate\Broadcasting\PrivateChannel;
 use Illuminate\Contracts\Broadcasting\ShouldBroadcast;
@@ -30,14 +31,20 @@ class PaymentStatusChanged implements ShouldBroadcast
     ) {}
 
     /**
-     * @return array<int, PrivateChannel>
+     * @return array<int, Channel>
      */
     public function broadcastOn(): array
     {
-        return [
+        $channels = [
             new PrivateChannel(RealtimeChannels::orders($this->order->outlet_id)),
             new PrivateChannel(RealtimeChannels::tables($this->order->outlet_id)),
         ];
+
+        if (is_string($this->order->qr_session_token) && $this->order->qr_session_token !== '') {
+            $channels[] = new Channel(RealtimeChannels::qrSession($this->order->qr_session_token));
+        }
+
+        return $channels;
     }
 
     public function broadcastAs(): string

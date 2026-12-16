@@ -8,6 +8,7 @@ use App\Events\Concerns\BroadcastsOnRealtimeQueue;
 use App\Http\Resources\ServiceRequestResource;
 use App\Models\ServiceRequest;
 use App\Support\RealtimeChannels;
+use Illuminate\Broadcasting\Channel;
 use Illuminate\Broadcasting\InteractsWithSockets;
 use Illuminate\Broadcasting\PrivateChannel;
 use Illuminate\Contracts\Broadcasting\ShouldBroadcast;
@@ -27,7 +28,7 @@ class ServiceRequestUpdated implements ShouldBroadcast
     ) {}
 
     /**
-     * @return array<int, PrivateChannel>
+     * @return array<int, Channel>
      */
     public function broadcastOn(): array
     {
@@ -36,10 +37,19 @@ class ServiceRequestUpdated implements ShouldBroadcast
             ? RealtimeChannels::cashier($outletId)
             : RealtimeChannels::waiter($outletId);
 
-        return [
+        $channels = [
             new PrivateChannel(RealtimeChannels::tables($outletId)),
             new PrivateChannel($targetChannel),
         ];
+
+        $this->serviceRequest->loadMissing('order');
+        $qrSessionToken = $this->serviceRequest->order?->qr_session_token;
+
+        if (is_string($qrSessionToken) && $qrSessionToken !== '') {
+            $channels[] = new Channel(RealtimeChannels::qrSession($qrSessionToken));
+        }
+
+        return $channels;
     }
 
     public function broadcastAs(): string

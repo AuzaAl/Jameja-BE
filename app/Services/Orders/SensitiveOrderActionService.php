@@ -3,6 +3,7 @@
 namespace App\Services\Orders;
 
 use App\Enums\PaymentStatus;
+use App\Jobs\SendOperationalAlertEmailJob;
 use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\User;
@@ -114,11 +115,26 @@ final class SensitiveOrderActionService
                 ],
             );
 
-            return [
+            $result = [
                 'order' => $lockedOrder->load(['items', 'openedBy']),
                 'item' => $item->fresh(),
                 'activity' => $activity,
             ];
+
+            SendOperationalAlertEmailJob::dispatch(
+                outletId: (int) $lockedOrder->outlet_id,
+                alertTitle: sprintf('Void Item pada %s', $lockedOrder->code),
+                summary: sprintf('%s melakukan void %dx %s. Alasan: %s', $user->name, $item->quantity, $item->menu_name, $reason),
+                details: [
+                    'Kode Pesanan' => $lockedOrder->code,
+                    'Item Di-void' => sprintf('%dx %s', $item->quantity, $item->menu_name),
+                    'Nilai Void' => 'Rp '.number_format((int) $item->line_total, 0, ',', '.'),
+                    'Pelaku' => $user->name,
+                    'Alasan' => $reason,
+                ],
+            )->afterCommit();
+
+            return $result;
         });
     }
 

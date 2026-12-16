@@ -55,4 +55,14 @@ final class RealtimeChannels
     {
         return 'outlet.'.$outletId.'.waiter';
     }
+
+    public static function qrSession(string $qrSessionToken): string
+    {
+        return 'qr.session.'.$qrSessionToken;
+    }
+
+    public static function catalogMenu(): string
+    {
+        return 'catalog.menu';
+    }
 }
