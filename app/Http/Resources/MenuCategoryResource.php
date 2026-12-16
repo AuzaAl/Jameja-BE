@@ -22,6 +22,7 @@ class MenuCategoryResource extends JsonResource
             'slug' => $this->slug,
             'station' => $this->station->value,
             'station_label' => $this->station->label(),
+            'icon' => $this->icon,
             'sort_order' => $this->sort_order,
             'is_active' => $this->is_active,
             'menus_count' => $this->whenCounted('menus'),

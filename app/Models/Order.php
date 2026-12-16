@@ -30,6 +30,8 @@ use Spatie\Activitylog\Support\LogOptions;
  * @property PaymentStatus $payment_status
  * @property int $subtotal Total item sebelum diskon (rupiah)
  * @property int $discount_amount Jumlah diskon (rupiah)
+ * @property int|null $voucher_id
+ * @property string|null $voucher_code
  * @property string $service_charge_percent Snapshot persentase service charge
  * @property int $service_charge_amount Nominal service charge (rupiah)
  * @property string $tax_percent Snapshot persentase pajak
@@ -60,6 +62,8 @@ use Spatie\Activitylog\Support\LogOptions;
     'payment_status',
     'subtotal',
     'discount_amount',
+    'voucher_id',
+    'voucher_code',
     'service_charge_percent',
     'service_charge_amount',
     'tax_percent',
@@ -159,6 +163,14 @@ class Order extends Model
     public function closedBy(): BelongsTo
     {
         return $this->belongsTo(User::class, 'closed_by');
+    }
+
+    /**
+     * @return BelongsTo<Voucher, $this>
+     */
+    public function voucher(): BelongsTo
+    {
+        return $this->belongsTo(Voucher::class);
     }
 
     /**
@@ -265,6 +277,7 @@ class Order extends Model
             'closed_at' => 'datetime',
             'subtotal' => 'integer',
             'discount_amount' => 'integer',
+            'voucher_id' => 'integer',
             'service_charge_percent' => 'decimal:2',
             'service_charge_amount' => 'integer',
             'tax_percent' => 'decimal:2',

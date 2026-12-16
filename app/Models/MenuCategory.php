@@ -11,8 +11,9 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 /**
  * @property Station $station
+ * @property string|null $icon
  */
-#[Fillable(['name', 'slug', 'sort_order', 'station', 'is_active'])]
+#[Fillable(['name', 'slug', 'sort_order', 'station', 'icon', 'is_active'])]
 class MenuCategory extends Model
 {
     /** @use HasFactory<MenuCategoryFactory> */

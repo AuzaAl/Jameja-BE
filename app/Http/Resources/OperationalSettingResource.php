@@ -33,6 +33,15 @@ class OperationalSettingResource extends JsonResource
             'cash_tolerance_amount' => (int) ($this->cash_tolerance_amount ?? 10000),
             'auto_lock_minutes' => (int) ($this->auto_lock_minutes ?? 10),
             'printer_routing' => $this->printer_routing,
+            'payment_methods_config' => $this->resource instanceof OperationalSetting
+                ? $this->resource->resolvedPaymentMethods()
+                : $this->payment_methods_config,
+            'mdr_bearer' => $this->mdr_bearer ?? 'Ditanggung Restoran',
+            'settlement_account' => $this->settlement_account,
+            'notification_preferences' => $this->resource instanceof OperationalSetting
+                ? $this->resource->resolvedNotificationPreferences()
+                : $this->notification_preferences,
+            'wifi_info' => $this->wifi_info,
             'created_at' => $this->created_at?->toIso8601String(),
             'updated_at' => $this->updated_at?->toIso8601String(),
         ];

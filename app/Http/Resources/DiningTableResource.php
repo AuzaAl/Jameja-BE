@@ -37,6 +37,7 @@ class DiningTableResource extends JsonResource
             'is_grouped' => $this->isGrouped(),
             'table_group' => new TableGroupResource($this->whenLoaded('tableGroup')),
             'is_active' => $this->is_active,
+            'qr_scans_today' => $this->resource instanceof DiningTable ? $this->resource->scansTodayCount() : 0,
             'qr_token' => $this->when($canManage, fn () => $this->qr_token),
             'qr_payload' => $this->when(
                 $canManage && $this->qr_token !== null,

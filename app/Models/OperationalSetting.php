@@ -27,6 +27,11 @@ use Spatie\Activitylog\Support\LogOptions;
  * @property int $cash_tolerance_amount
  * @property int $auto_lock_minutes
  * @property array<int, array<string, mixed>>|null $printer_routing
+ * @property array<int, array<string, mixed>>|null $payment_methods_config
+ * @property string|null $mdr_bearer
+ * @property array<string, mixed>|null $settlement_account
+ * @property array<string, mixed>|null $notification_preferences
+ * @property string|null $wifi_info
  *
  * @use HasFactory<OperationalSettingFactory>
  */
@@ -46,6 +51,11 @@ use Spatie\Activitylog\Support\LogOptions;
     'cash_tolerance_amount',
     'auto_lock_minutes',
     'printer_routing',
+    'payment_methods_config',
+    'mdr_bearer',
+    'settlement_account',
+    'notification_preferences',
+    'wifi_info',
 ])]
 class OperationalSetting extends Model
 {
@@ -71,6 +81,11 @@ class OperationalSetting extends Model
                 'cash_tolerance_amount',
                 'auto_lock_minutes',
                 'printer_routing',
+                'payment_methods_config',
+                'mdr_bearer',
+                'settlement_account',
+                'notification_preferences',
+                'wifi_info',
             ])
             ->logOnlyDirty()
             ->dontLogEmptyChanges();
@@ -122,6 +137,116 @@ class OperationalSetting extends Model
     }
 
     /**
+     * @return list<array{id: string, name: string, description: string, icon: string, feeBadge: string, enabled: bool}>
+     */
+    public static function defaultPaymentMethods(): array
+    {
+        return [
+            [
+                'id' => 'qris-dinamis',
+                'name' => 'QRIS Dinamis (Kasir & Self-Service QR)',
+                'description' => 'Otomatis menjadi PAID setelah callback resmi Payment Gateway',
+                'icon' => 'qris',
+                'feeBadge' => 'MDR 0.7%',
+                'enabled' => true,
+            ],
+            [
+                'id' => 'tunai-cash',
+                'name' => 'Tunai / Cash (Kasir Counter)',
+                'description' => 'Pembayaran tunai langsung di kasir sebelum tutup meja',
+                'icon' => 'cash',
+                'feeBadge' => '0% Fee',
+                'enabled' => true,
+            ],
+            [
+                'id' => 'kartu-debit',
+                'name' => 'Kartu Debit (Mesin EDC Bank)',
+                'description' => 'Pembayaran kartu debit melalui terminal EDC kasir',
+                'icon' => 'debit',
+                'feeBadge' => 'MDR 0.15%',
+                'enabled' => true,
+            ],
+            [
+                'id' => 'kartu-kredit',
+                'name' => 'Kartu Kredit / Credit Card (EDC)',
+                'description' => 'Visa / Mastercard melalui terminal EDC kasir',
+                'icon' => 'credit',
+                'feeBadge' => 'MDR 1.8%',
+                'enabled' => true,
+            ],
+            [
+                'id' => 'e-wallet',
+                'name' => 'E-Wallet (GoPay, OVO, DANA, ShopeePay)',
+                'description' => 'Pembayaran dompet digital terintegrasi kasir POS',
+                'icon' => 'ewallet',
+                'feeBadge' => 'MDR 1.5%',
+                'enabled' => true,
+            ],
+        ];
+    }
+
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    public function resolvedPaymentMethods(): array
+    {
+        if (is_array($this->payment_methods_config) && $this->payment_methods_config !== []) {
+            return $this->payment_methods_config;
+        }
+
+        return self::defaultPaymentMethods();
+    }
+
+    /**
+     * @return list<string>
+     */
+    public function enabledCustomerMethods(): array
+    {
+        $enabled = [];
+
+        foreach ($this->resolvedPaymentMethods() as $method) {
+            if (! (bool) ($method['enabled'] ?? false)) {
+                continue;
+            }
+
+            $id = strtolower((string) ($method['id'] ?? ''));
+            $icon = strtolower((string) ($method['icon'] ?? ''));
+
+            if ($icon === 'qris' || str_contains($id, 'qris')) {
+                $enabled[] = 'qris';
+            } elseif ($icon === 'cash' || $icon === 'dollar-sign' || str_contains($id, 'tunai') || str_contains($id, 'cash')) {
+                $enabled[] = 'cash';
+            } elseif ($icon === 'ewallet' || str_contains($id, 'wallet')) {
+                $enabled[] = 'ewallet';
+            } elseif (in_array($icon, ['debit', 'credit', 'card', 'credit-card'], true) || str_contains($id, 'kartu') || str_contains($id, 'card')) {
+                $enabled[] = 'card';
+            }
+        }
+
+        return array_values(array_unique($enabled));
+    }
+
+    /**
+     * @return array{lowStock: bool, lowStockThreshold: int, voidAlert: bool, dailyDigest: bool, digestChannel: string}
+     */
+    public function resolvedNotificationPreferences(): array
+    {
+        $prefs = is_array($this->notification_preferences) ? $this->notification_preferences : [];
+
+        $digestChannel = (string) ($prefs['digestChannel'] ?? 'in-app');
+
+        return [
+            'lowStock' => (bool) ($prefs['lowStock'] ?? true),
+            'lowStockThreshold' => max(1, (int) ($prefs['lowStockThreshold'] ?? 5)),
+            'voidAlert' => (bool) ($prefs['voidAlert'] ?? true),
+            'dailyDigest' => (bool) ($prefs['dailyDigest'] ?? false),
+            'digestChannel' => in_array($digestChannel, ['in-app', 'email'], true)
+                ? $digestChannel
+                : 'in-app',
+        ];
+    }
+
+    /**
      * @return array<string, string>
      */
     protected function casts(): array
@@ -138,6 +263,9 @@ class OperationalSetting extends Model
             'cash_tolerance_amount' => 'integer',
             'auto_lock_minutes' => 'integer',
             'printer_routing' => 'array',
+            'payment_methods_config' => 'array',
+            'settlement_account' => 'array',
+            'notification_preferences' => 'array',
         ];
     }
 }

@@ -28,6 +28,11 @@ class QrTableResource extends JsonResource
                 'id' => $this->area->id,
                 'name' => $this->area->name,
             ]),
+            'outlet' => $this->whenLoaded('outlet', fn () => $this->outlet === null ? null : [
+                'id' => $this->outlet->id,
+                'name' => $this->outlet->name,
+                'slug' => $this->outlet->slug,
+            ]),
         ];
     }
 }

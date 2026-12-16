@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Enums\DiningTableStatus;
 use App\Enums\OrderStatus;
+use Carbon\Carbon;
 use Database\Factories\DiningTableFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -23,12 +24,14 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
  * @property int|null $pos_x
  * @property int|null $pos_y
  * @property string|null $qr_token
+ * @property int $qr_scans_today
+ * @property Carbon|null $qr_scans_date
  * @property DiningTableStatus $status
  * @property bool $is_active
  *
  * @use HasFactory<DiningTableFactory>
  */
-#[Fillable(['outlet_id', 'area_id', 'table_group_id', 'code', 'name', 'capacity', 'pos_x', 'pos_y', 'qr_token', 'status', 'is_active'])]
+#[Fillable(['outlet_id', 'area_id', 'table_group_id', 'code', 'name', 'capacity', 'pos_x', 'pos_y', 'qr_token', 'qr_scans_today', 'qr_scans_date', 'status', 'is_active'])]
 class DiningTable extends Model
 {
     /** @use HasFactory<DiningTableFactory> */
@@ -99,6 +102,33 @@ class DiningTable extends Model
         return $this->table_group_id !== null;
     }
 
+    public function scansTodayCount(): int
+    {
+        $today = now()->toDateString();
+
+        if ($this->qr_scans_date === null || $this->qr_scans_date->toDateString() !== $today) {
+            return 0;
+        }
+
+        return (int) $this->qr_scans_today;
+    }
+
+    public function recordQrScan(): void
+    {
+        $today = now()->toDateString();
+
+        if ($this->qr_scans_date === null || $this->qr_scans_date->toDateString() !== $today) {
+            $this->forceFill([
+                'qr_scans_today' => 1,
+                'qr_scans_date' => $today,
+            ])->save();
+
+            return;
+        }
+
+        $this->increment('qr_scans_today');
+    }
+
     /**
      * @return array<string, string>
      */
@@ -109,6 +139,8 @@ class DiningTable extends Model
             'pos_x' => 'integer',
             'pos_y' => 'integer',
             'table_group_id' => 'integer',
+            'qr_scans_today' => 'integer',
+            'qr_scans_date' => 'date',
             'status' => DiningTableStatus::class,
             'is_active' => 'boolean',
         ];

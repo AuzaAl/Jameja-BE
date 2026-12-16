@@ -2,7 +2,9 @@
 
 namespace App\Http\Resources;
 
+use App\Enums\PaymentStatus;
 use App\Models\Order;
+use App\Models\Payment;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -16,6 +18,13 @@ class OrderResource extends JsonResource
      */
     public function toArray(Request $request): array
     {
+        $primaryPayment = null;
+        if ($this->relationLoaded('payments')) {
+            /** @var Payment|null $paid */
+            $paid = $this->payments->first(fn (Payment $p): bool => $p->status === PaymentStatus::Paid);
+            $primaryPayment = $paid ?? $this->payments->sortByDesc('id')->first();
+        }
+
         return [
             'id' => $this->id,
             'outlet_id' => $this->outlet_id,
@@ -39,6 +48,10 @@ class OrderResource extends JsonResource
             'payment_status_label' => $this->payment_status->label(),
             'subtotal' => $this->subtotal,
             'discount_amount' => $this->discount_amount,
+            'voucher_id' => $this->voucher_id,
+            'voucher_code' => $this->voucher_code,
+            'primary_payment_method' => $primaryPayment?->method,
+            'primary_payment_method_label' => $primaryPayment?->methodLabel(),
             'service_charge_percent' => (float) $this->service_charge_percent,
             'service_charge_amount' => $this->service_charge_amount,
             'tax_percent' => (float) $this->tax_percent,

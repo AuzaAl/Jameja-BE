@@ -14,11 +14,11 @@ class MenuSeeder extends Seeder
      */
     public function run(): void
     {
-        /** @var array<int, array{name: string, slug: string, station: Station, sort_order: int}> $categories */
+        /** @var array<int, array{name: string, slug: string, station: Station, icon: string, sort_order: int}> $categories */
         $categories = [
-            ['name' => 'Makanan', 'slug' => 'makanan', 'station' => Station::Kitchen, 'sort_order' => 1],
-            ['name' => 'Minuman', 'slug' => 'minuman', 'station' => Station::Bar, 'sort_order' => 2],
-            ['name' => 'Camilan', 'slug' => 'camilan', 'station' => Station::Kitchen, 'sort_order' => 3],
+            ['name' => 'Makanan', 'slug' => 'makanan', 'station' => Station::Kitchen, 'icon' => 'utensils', 'sort_order' => 1],
+            ['name' => 'Minuman', 'slug' => 'minuman', 'station' => Station::Bar, 'icon' => 'coffee', 'sort_order' => 2],
+            ['name' => 'Camilan', 'slug' => 'camilan', 'station' => Station::Kitchen, 'icon' => 'cookie', 'sort_order' => 3],
         ];
 
         /** @var array<string, MenuCategory> $categoryModels */
@@ -30,6 +30,7 @@ class MenuSeeder extends Seeder
                 [
                     'name' => $categoryData['name'],
                     'station' => $categoryData['station'],
+                    'icon' => $categoryData['icon'],
                     'sort_order' => $categoryData['sort_order'],
                     'is_active' => true,
                 ],
@@ -112,15 +113,24 @@ class MenuSeeder extends Seeder
             ],
         ];
 
-        foreach ($menus as $menuData) {
+        foreach ($menus as $index => $menuData) {
+            $skuPrefix = match ($menuData['category']) {
+                'minuman' => 'DRK',
+                'camilan' => 'SNK',
+                default => 'MKN',
+            };
+            $estimatedCost = (int) (round(($menuData['price'] * 0.42) / 500) * 500);
+
             Menu::updateOrCreate(
                 [
                     'menu_category_id' => $categoryModels[$menuData['category']]->getKey(),
                     'name' => $menuData['name'],
                 ],
                 [
+                    'sku' => sprintf('%s-%03d', $skuPrefix, $index + 1),
                     'description' => $menuData['description'],
                     'price' => $menuData['price'],
+                    'cost_price' => $estimatedCost,
                     'station' => $categoryModels[$menuData['category']]->station,
                     'is_available' => true,
                 ],

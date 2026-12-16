@@ -18,6 +18,7 @@ class DatabaseSeeder extends Seeder
             RoleSeeder::class,
             OutletSeeder::class,
             MenuSeeder::class,
+            PromoSeeder::class,
             UserSeeder::class,
         ]);
     }

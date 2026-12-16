@@ -13,15 +13,17 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property int $id
  * @property int $menu_category_id
  * @property string $name
+ * @property string|null $sku
  * @property string|null $description
  * @property string|null $photo_path
  * @property int $price
+ * @property int $cost_price
  * @property Station $station
  * @property bool $is_available
  *
  * @use HasFactory<MenuFactory>
  */
-#[Fillable(['menu_category_id', 'name', 'description', 'photo_path', 'price', 'station', 'is_available'])]
+#[Fillable(['menu_category_id', 'name', 'sku', 'description', 'photo_path', 'price', 'cost_price', 'station', 'is_available'])]
 class Menu extends Model
 {
     /** @use HasFactory<MenuFactory> */
@@ -57,6 +59,7 @@ class Menu extends Model
     {
         return [
             'price' => 'integer',
+            'cost_price' => 'integer',
             'station' => Station::class,
             'is_available' => 'boolean',
         ];

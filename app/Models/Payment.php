@@ -82,6 +82,18 @@ class Payment extends Model
         'refund_response',
     ];
 
+    public function methodLabel(): string
+    {
+        return match (strtolower($this->method)) {
+            'cash' => 'Tunai',
+            'qris' => 'QRIS',
+            'card' => 'Kartu EDC',
+            'ewallet' => 'E-Wallet',
+            'transfer' => 'Transfer Bank',
+            default => 'Lainnya',
+        };
+    }
+
     /**
      * @return BelongsTo<Order, $this>
      */
