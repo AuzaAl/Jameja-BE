@@ -20,8 +20,10 @@ use App\Models\User;
 use App\Models\Voucher;
 use Database\Seeders\RoleSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Storage;
 
 uses(RefreshDatabase::class);
 
@@ -219,4 +221,49 @@ it('sends operational void alert emails and customer e-receipts via Mailpit/SMTP
         ->assertOk();
 
     Mail::assertQueued(OrderReceiptMail::class, fn (OrderReceiptMail $mail) => $mail->hasTo('tamu@example.com'));
+});
+
+it('uploads, replaces, and clears local promo banner images safely', function () {
+    Storage::fake('public');
+
+    $bannerRes = withBearerToken($this, $this->adminToken)
+        ->postJson('/api/promos', [
+            'title' => 'Banner Upload Test',
+            'is_active' => true,
+        ])
+        ->assertCreated();
+
+    $bannerId = (int) $bannerRes->json('data.id');
+    $tinyPng = (string) base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=');
+
+    $firstUpload = withBearerToken($this, $this->adminToken)
+        ->postJson('/api/promos/'.$bannerId.'/image', [
+            'image' => UploadedFile::fake()->createWithContent('promo-1.png', $tinyPng),
+        ])
+        ->assertOk();
+
+    $firstPath = (string) $firstUpload->json('data.image_path');
+    expect($firstPath)->not->toBe('');
+    Storage::disk('public')->assertExists($firstPath);
+
+    $secondUpload = withBearerToken($this, $this->adminToken)
+        ->postJson('/api/promos/'.$bannerId.'/image', [
+            'image' => UploadedFile::fake()->createWithContent('promo-2.png', $tinyPng),
+        ])
+        ->assertOk();
+
+    $secondPath = (string) $secondUpload->json('data.image_path');
+    expect($secondPath)->not->toBe($firstPath);
+    Storage::disk('public')->assertMissing($firstPath);
+    Storage::disk('public')->assertExists($secondPath);
+
+    withBearerToken($this, $this->adminToken)
+        ->putJson('/api/promos/'.$bannerId, [
+            'image_path' => null,
+        ])
+        ->assertOk()
+        ->assertJsonPath('data.image_path', null)
+        ->assertJsonPath('data.image_url', null);
+
+    Storage::disk('public')->assertMissing($secondPath);
 });

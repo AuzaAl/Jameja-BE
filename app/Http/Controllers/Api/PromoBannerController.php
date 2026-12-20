@@ -109,7 +109,13 @@ class PromoBannerController
             $validated['is_active'] = $request->boolean('is_active');
         }
 
+        $oldPath = $promoBanner->image_path;
         $promoBanner->update($validated);
+
+        if (array_key_exists('image_path', $validated) && $oldPath !== $validated['image_path']) {
+            $this->deleteLocalImage($oldPath);
+        }
+
         $catalogCache->invalidate();
 
         return ApiResponse::success(
@@ -141,11 +147,7 @@ class PromoBannerController
         }
 
         $promoBanner->update(['image_path' => $path]);
-
-        if (is_string($oldPath) && $oldPath !== '' && ! str_starts_with($oldPath, '/') && ! str_starts_with($oldPath, 'http')) {
-            Storage::disk('public')->delete($oldPath);
-        }
-
+        $this->deleteLocalImage($oldPath);
         $catalogCache->invalidate();
 
         return ApiResponse::success(
@@ -158,13 +160,21 @@ class PromoBannerController
     {
         $oldPath = $promoBanner->image_path;
         $promoBanner->delete();
-
-        if (is_string($oldPath) && $oldPath !== '' && ! str_starts_with($oldPath, '/') && ! str_starts_with($oldPath, 'http')) {
-            Storage::disk('public')->delete($oldPath);
-        }
-
+        $this->deleteLocalImage($oldPath);
         $catalogCache->invalidate();
 
         return ApiResponse::noContent('Banner promo berhasil dihapus.');
+    }
+
+    private function deleteLocalImage(?string $path): void
+    {
+        if (
+            is_string($path)
+            && $path !== ''
+            && ! str_starts_with($path, '/')
+            && ! str_starts_with($path, 'http')
+        ) {
+            Storage::disk('public')->delete($path);
+        }
     }
 }
