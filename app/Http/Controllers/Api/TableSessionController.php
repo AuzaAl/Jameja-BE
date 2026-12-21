@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Enums\DiningTableStatus;
 use App\Enums\Permission;
+use App\Enums\Role;
 use App\Http\Resources\DiningTableResource;
 use App\Http\Resources\OrderResource;
 use App\Models\DiningTable;
@@ -11,7 +12,6 @@ use App\Models\Order;
 use App\Models\User;
 use App\Services\Audit\SensitiveActionLogger;
 use App\Services\Auth\SupervisorStepUp;
-use App\Services\ServiceRequests\ServiceRequestService;
 use App\Services\Tables\TableSessionService;
 use App\Support\ApiResponse;
 use App\Support\OutletContext;
@@ -118,13 +118,17 @@ class TableSessionController
             return ApiResponse::unauthorized();
         }
 
-        if (! $user->can(Permission::TablesClose->value)) {
+        $hasFullClosePermission = $user->can(Permission::TablesClose->value);
+        $canWaiterClearPaid = $user->hasRole(Role::Waiter->value)
+            && $table->status === DiningTableStatus::Paid;
+
+        if (! $hasFullClosePermission && ! $canWaiterClearPaid) {
             return ApiResponse::forbidden('Anda tidak memiliki hak akses untuk menutup meja.');
         }
 
         $reason = $request->filled('reason') ? (string) $request->input('reason') : 'Checkout kasir selesai';
 
-        $session = $sessions->close($table, $user);
+        $session = $sessions->close($table, $user, requirePaidTable: ! $hasFullClosePermission);
         $table->refresh();
 
         $activity = $logger->recordTableClose($user, $table, $reason);
@@ -148,7 +152,6 @@ class TableSessionController
         DiningTable $table,
         OutletContext $outletContext,
         TableSessionService $sessions,
-        ServiceRequestService $serviceRequests,
         SensitiveActionLogger $logger,
         SupervisorStepUp $stepUp,
     ): JsonResponse {
@@ -193,7 +196,7 @@ class TableSessionController
         $approval = $authorization['approval'] ?? null;
         $reason = trim((string) $validated['reason']);
         $result = $sessions->forceClose($table, $user, $reason);
-        $cancelledRequests = $serviceRequests->cancelPendingForTable($table, $user, $reason);
+        $cancelledRequests = $result['cancelled_requests']->count();
 
         $table->refresh()->load('area');
 

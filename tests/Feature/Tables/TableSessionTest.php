@@ -106,6 +106,7 @@ it('closes a paid session and returns the table to available ([07.2], [07.5])', 
             'subtotal' => 100_000,
             'discount_amount' => 0,
             'total_amount' => 100_000,
+            'paid_amount' => 100_000,
         ]);
 
     $response = withBearerToken($this, $this->kasirToken)

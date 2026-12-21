@@ -3,6 +3,7 @@
 namespace App\Services\ServiceRequests;
 
 use App\Enums\OrderStatus;
+use App\Enums\PaymentStatus;
 use App\Enums\ServiceRequestStatus;
 use App\Enums\ServiceRequestType;
 use App\Events\ServiceRequested;
@@ -47,6 +48,12 @@ final class ServiceRequestService
 
                 if ($type->requiresActiveSession() && $session === null) {
                     abort(Response::HTTP_CONFLICT, 'Tidak ada sesi aktif pada meja ini.');
+                }
+
+                if ($type === ServiceRequestType::RequestBill
+                    && $session !== null
+                    && ($session->payment_status === PaymentStatus::Paid || $session->isFullyPaid())) {
+                    abort(Response::HTTP_CONFLICT, 'Tagihan meja ini sudah lunas.');
                 }
 
                 /** @var ServiceRequest|null $existing */

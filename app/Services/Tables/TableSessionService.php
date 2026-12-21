@@ -6,6 +6,7 @@ use App\Enums\DiningTableStatus;
 use App\Enums\OrderStatus;
 use App\Enums\PaymentStatus;
 use App\Enums\ServiceRequestStatus;
+use App\Enums\ServiceRequestType;
 use App\Enums\TableGroupStatus;
 use App\Events\ServiceRequestUpdated;
 use App\Events\TableStatusChanged;
@@ -118,15 +119,19 @@ final class TableSessionService
         return $result['order']->load(['openedBy']);
     }
 
-    public function close(DiningTable $table, ?User $closedBy = null): ?Order
+    public function close(DiningTable $table, ?User $closedBy = null, bool $requirePaidTable = false): ?Order
     {
-        $result = DB::transaction(function () use ($table, $closedBy): array {
+        $result = DB::transaction(function () use ($table, $closedBy, $requirePaidTable): array {
             $locked = $this->lockTable($table);
+
+            if ($requirePaidTable && $locked->status !== DiningTableStatus::Paid) {
+                abort(Response::HTTP_FORBIDDEN, 'Meja belum berstatus lunas untuk ditutup oleh waiter.');
+            }
 
             /** @var Order|null $session */
             $session = $locked->activeOrder()->lockForUpdate()->first();
 
-            if ($session !== null && $session->payment_status !== PaymentStatus::Paid) {
+            if ($session !== null && ($session->payment_status !== PaymentStatus::Paid || $session->remainingAmount() > 0)) {
                 abort(Response::HTTP_CONFLICT, 'Pembayaran sesi meja belum lunas.');
             }
 
@@ -389,11 +394,47 @@ final class TableSessionService
                 $changedTables[] = ['table' => $table, 'previous' => $previous];
             }
 
-            return ['tables' => $changedTables, 'session' => $lockedOrder];
+            $completedBillRequests = new Collection;
+
+            if ($lockedOrder->payment_status === PaymentStatus::Paid && $lockedOrder->remainingAmount() === 0) {
+                $affectedTableIds = $tables->pluck('id')->map(fn ($id): int => (int) $id)->values()->all();
+
+                /** @var Collection<int, ServiceRequest> $completedBillRequests */
+                $completedBillRequests = ServiceRequest::query()
+                    ->where('type', ServiceRequestType::RequestBill->value)
+                    ->where('status', ServiceRequestStatus::Pending->value)
+                    ->where(function ($query) use ($lockedOrder, $affectedTableIds): void {
+                        $query->where('order_id', $lockedOrder->getKey());
+
+                        if ($affectedTableIds !== []) {
+                            $query->orWhereIn('dining_table_id', $affectedTableIds);
+                        }
+                    })
+                    ->lockForUpdate()
+                    ->get();
+
+                foreach ($completedBillRequests as $billRequest) {
+                    $billRequest->forceFill([
+                        'status' => ServiceRequestStatus::Completed,
+                        'handled_at' => now(),
+                        'resolution_notes' => 'Otomatis selesai setelah pembayaran lunas.',
+                    ])->save();
+                }
+            }
+
+            return [
+                'tables' => $changedTables,
+                'session' => $lockedOrder,
+                'completed_bill_requests' => $completedBillRequests,
+            ];
         });
 
         foreach ($result['tables'] as $item) {
             event(new TableStatusChanged($item['table'], $item['previous'], $result['session']));
+        }
+
+        foreach ($result['completed_bill_requests'] ?? [] as $billRequest) {
+            event(new ServiceRequestUpdated($billRequest->fresh(['diningTable', 'order', 'handledBy']) ?? $billRequest, ServiceRequestStatus::Pending));
         }
     }
 
@@ -410,7 +451,8 @@ final class TableSessionService
      *     outcome: string,
      *     changed: bool,
      *     pending_payments_failed: int,
-     *     other_group_tables: array<int, array{table: DiningTable, previous: DiningTableStatus}>
+     *     other_group_tables: array<int, array{table: DiningTable, previous: DiningTableStatus}>,
+     *     cancelled_requests: Collection<int, ServiceRequest>
      * }
      */
     public function forceClose(DiningTable $table, User $closedBy, string $reason): array
@@ -512,6 +554,27 @@ final class TableSessionService
                 $locked->save();
             }
 
+            $affectedTableIds = array_values(array_unique([
+                (int) $locked->getKey(),
+                ...array_map(fn (array $item): int => (int) $item['table']->getKey(), $otherGroupTables),
+            ]));
+
+            /** @var Collection<int, ServiceRequest> $cancelledRequests */
+            $cancelledRequests = ServiceRequest::query()
+                ->whereIn('dining_table_id', $affectedTableIds)
+                ->where('status', ServiceRequestStatus::Pending->value)
+                ->lockForUpdate()
+                ->get();
+
+            foreach ($cancelledRequests as $pendingRequest) {
+                $pendingRequest->forceFill([
+                    'status' => ServiceRequestStatus::Cancelled,
+                    'handled_by' => $closedBy->getKey(),
+                    'handled_at' => now(),
+                    'resolution_notes' => $reason,
+                ])->save();
+            }
+
             return [
                 'session' => $session,
                 'previous' => $previous,
@@ -520,6 +583,7 @@ final class TableSessionService
                 'changed' => $changed,
                 'pending_payments_failed' => $pendingPaymentsFailed,
                 'other_group_tables' => $otherGroupTables,
+                'cancelled_requests' => $cancelledRequests,
             ];
         });
 
@@ -533,6 +597,10 @@ final class TableSessionService
             if ($item['previous'] !== DiningTableStatus::Available) {
                 event(new TableStatusChanged($item['table'], $item['previous'], null));
             }
+        }
+
+        foreach ($result['cancelled_requests'] as $cancelledRequest) {
+            event(new ServiceRequestUpdated($cancelledRequest->fresh(['diningTable', 'order', 'handledBy']) ?? $cancelledRequest, ServiceRequestStatus::Pending));
         }
 
         return $result;
