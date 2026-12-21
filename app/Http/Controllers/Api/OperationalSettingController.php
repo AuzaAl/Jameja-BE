@@ -77,7 +77,14 @@ class OperationalSettingController
             'notification_preferences.lowStockThreshold' => ['sometimes', 'integer', 'min:1', 'max:500'],
             'notification_preferences.voidAlert' => ['sometimes', 'boolean'],
             'notification_preferences.dailyDigest' => ['sometimes', 'boolean'],
-            'notification_preferences.digestChannel' => ['sometimes', 'in:in-app,email'],
+            'notification_preferences.digestChannel' => ['sometimes', 'in:in-app,email,in-app-email'],
+            'notification_preferences.paidUnclosedMinutes' => ['sometimes', 'integer', 'min:1', 'max:180'],
+            'notification_preferences.readyOverdueMinutes' => ['sometimes', 'integer', 'min:1', 'max:120'],
+            'notification_preferences.serviceRequestOverdueMinutes' => ['sometimes', 'integer', 'min:1', 'max:60'],
+            'notification_preferences.prepOverdueKitchenMinutes' => ['sometimes', 'integer', 'min:1', 'max:180'],
+            'notification_preferences.prepOverdueBarMinutes' => ['sometimes', 'integer', 'min:1', 'max:180'],
+            'notification_preferences.idleOccupiedMinutes' => ['sometimes', 'integer', 'min:1', 'max:180'],
+            'notification_preferences.paymentOverdueMinutes' => ['sometimes', 'integer', 'min:1', 'max:240'],
             'wifi_info' => ['sometimes', 'nullable', 'string', 'max:160'],
         ]);
 
@@ -127,7 +134,9 @@ class OperationalSettingController
                     ? $validated['settlement_account']
                     : $current->settlement_account,
                 'notification_preferences' => array_key_exists('notification_preferences', $validated)
-                    ? $validated['notification_preferences']
+                    ? (is_array($validated['notification_preferences'])
+                        ? array_merge($current->resolvedNotificationPreferences(), $validated['notification_preferences'])
+                        : null)
                     : $current->notification_preferences,
                 'wifi_info' => array_key_exists('wifi_info', $validated)
                     ? $validated['wifi_info']

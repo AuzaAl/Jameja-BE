@@ -33,6 +33,10 @@ class DiningTableResource extends JsonResource
             'pos_y' => $this->pos_y,
             'status' => $this->status->value,
             'status_label' => $this->status->label(),
+            'status_changed_at' => ($this->status_changed_at ?? $this->updated_at)?->toIso8601String(),
+            'status_elapsed_minutes' => ($ts = $this->status_changed_at ?? $this->updated_at) !== null
+                ? max(0, (int) $ts->diffInMinutes(now()))
+                : 0,
             'table_group_id' => $this->table_group_id,
             'is_grouped' => $this->isGrouped(),
             'table_group' => new TableGroupResource($this->whenLoaded('tableGroup')),

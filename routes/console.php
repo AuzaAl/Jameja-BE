@@ -1,5 +1,6 @@
 <?php
 
+use App\Jobs\CheckOperationalAlertsJob;
 use App\Jobs\ExpirePendingQrisPaymentsJob;
 use App\Jobs\SendDailySalesDigestJob;
 use Illuminate\Foundation\Inspiring;
@@ -11,6 +12,10 @@ Artisan::command('inspire', function () {
 })->purpose('Display an inspiring quote');
 
 Schedule::job(new ExpirePendingQrisPaymentsJob)
+    ->everyMinute()
+    ->withoutOverlapping();
+
+Schedule::job(new CheckOperationalAlertsJob)
     ->everyMinute()
     ->withoutOverlapping();
 

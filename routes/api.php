@@ -15,6 +15,7 @@ use App\Http\Controllers\Api\DiningTableController;
 use App\Http\Controllers\Api\DiningTableQrController;
 use App\Http\Controllers\Api\MenuCategoryController;
 use App\Http\Controllers\Api\MenuController;
+use App\Http\Controllers\Api\OperationalAlertController;
 use App\Http\Controllers\Api\OperationalSettingController;
 use App\Http\Controllers\Api\OrderController;
 use App\Http\Controllers\Api\OrderReceiptEmailController;
@@ -201,6 +202,8 @@ Route::middleware(['auth:sanctum', 'session.unlocked', 'password.changed'])->gro
             ->middleware('can:tables.view');
         Route::get('/cashier/inbox', [ServiceRequestController::class, 'cashierInbox'])
             ->middleware('can:payments.process');
+        Route::get('/operational-alerts', [OperationalAlertController::class, 'index'])
+            ->middleware('can:tables.view');
 
         // Table session lifecycle ([07.1]-[07.4])
         Route::post('/tables/{table}/open', [TableSessionController::class, 'open'])

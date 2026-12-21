@@ -3,6 +3,7 @@
 namespace App\Jobs;
 
 use App\Enums\PaymentStatus;
+use App\Events\OperationalAlertTriggered;
 use App\Events\PaymentStatusChanged;
 use App\Models\Payment;
 use Illuminate\Bus\Queueable;
@@ -22,7 +23,7 @@ class ExpirePendingQrisPaymentsJob implements ShouldQueue
             ->where('status', PaymentStatus::Pending->value)
             ->whereNotNull('expires_at')
             ->where('expires_at', '<=', now())
-            ->with('order')
+            ->with('order.diningTable')
             ->limit(100)
             ->get();
 
@@ -49,6 +50,25 @@ class ExpirePendingQrisPaymentsJob implements ShouldQueue
             }
 
             PaymentStatusChanged::dispatch($order, $payment, $previous, PaymentStatus::Failed);
+
+            $tableCode = $order->diningTable->code;
+            event(new OperationalAlertTriggered((int) $order->outlet_id, [
+                'id' => 'payment.qris_expired:payment:'.$payment->id,
+                'rule' => 'payment.qris_expired',
+                'severity' => 'warning',
+                'audience' => ['cashier'],
+                'entity_type' => 'payment',
+                'entity_id' => $payment->id,
+                'table_id' => $order->dining_table_id,
+                'table_code' => $tableCode,
+                'order_id' => $order->id,
+                'order_code' => $order->code,
+                'title' => 'QRIS Tamu Kedaluwarsa',
+                'message' => sprintf('Kode QRIS Meja %s kedaluwarsa. Tawarkan buat ulang atau pembayaran lain.', $tableCode),
+                'elapsed_minutes' => 0,
+                'threshold_minutes' => 0,
+                'occurred_at' => now()->toIso8601String(),
+            ]));
         }
     }
 }

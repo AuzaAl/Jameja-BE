@@ -27,6 +27,7 @@ use Spatie\Activitylog\Support\LogOptions;
  * @property int|null $closed_by User yang menutup sesi meja
  * @property string $code Kode unik pesanan, e.g. ORD-20261103-0001
  * @property OrderStatus $status
+ * @property Carbon|null $status_changed_at
  * @property PaymentStatus $payment_status
  * @property int $subtotal Total item sebelum diskon (rupiah)
  * @property int $discount_amount Jumlah diskon (rupiah)
@@ -59,6 +60,7 @@ use Spatie\Activitylog\Support\LogOptions;
     'closed_at',
     'code',
     'status',
+    'status_changed_at',
     'payment_status',
     'subtotal',
     'discount_amount',
@@ -93,6 +95,12 @@ class Order extends Model
         static::creating(function (Order $order): void {
             if (! is_string($order->qr_session_token) || trim($order->qr_session_token) === '') {
                 $order->qr_session_token = Str::uuid()->toString();
+            }
+        });
+
+        static::saving(function (Order $order): void {
+            if (($order->isDirty('status') && ! $order->isDirty('status_changed_at')) || $order->status_changed_at === null) {
+                $order->status_changed_at = now();
             }
         });
     }
@@ -272,6 +280,7 @@ class Order extends Model
     {
         return [
             'status' => OrderStatus::class,
+            'status_changed_at' => 'datetime',
             'payment_status' => PaymentStatus::class,
             'table_group_id' => 'integer',
             'closed_at' => 'datetime',

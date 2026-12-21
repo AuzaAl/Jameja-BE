@@ -27,15 +27,26 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
  * @property int $qr_scans_today
  * @property Carbon|null $qr_scans_date
  * @property DiningTableStatus $status
+ * @property Carbon|null $status_changed_at
  * @property bool $is_active
  *
  * @use HasFactory<DiningTableFactory>
  */
-#[Fillable(['outlet_id', 'area_id', 'table_group_id', 'code', 'name', 'capacity', 'pos_x', 'pos_y', 'qr_token', 'qr_scans_today', 'qr_scans_date', 'status', 'is_active'])]
+#[Fillable(['outlet_id', 'area_id', 'table_group_id', 'code', 'name', 'capacity', 'pos_x', 'pos_y', 'qr_token', 'qr_scans_today', 'qr_scans_date', 'status', 'status_changed_at', 'is_active'])]
 class DiningTable extends Model
 {
     /** @use HasFactory<DiningTableFactory> */
     use HasFactory;
+
+    protected static function booted(): void
+    {
+        // Only bump status_changed_at when status itself changes so recordQrScan() never resets SLA timers.
+        static::saving(function (DiningTable $table): void {
+            if (($table->isDirty('status') && ! $table->isDirty('status_changed_at')) || $table->status_changed_at === null) {
+                $table->status_changed_at = now();
+            }
+        });
+    }
 
     /**
      * @return BelongsTo<Outlet, $this>
@@ -142,6 +153,7 @@ class DiningTable extends Model
             'qr_scans_today' => 'integer',
             'qr_scans_date' => 'date',
             'status' => DiningTableStatus::class,
+            'status_changed_at' => 'datetime',
             'is_active' => 'boolean',
         ];
     }

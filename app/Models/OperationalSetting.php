@@ -227,13 +227,29 @@ class OperationalSetting extends Model
     }
 
     /**
-     * @return array{lowStock: bool, lowStockThreshold: int, voidAlert: bool, dailyDigest: bool, digestChannel: string}
+     * @return array{
+     *     lowStock: bool,
+     *     lowStockThreshold: int,
+     *     voidAlert: bool,
+     *     dailyDigest: bool,
+     *     digestChannel: string,
+     *     paidUnclosedMinutes: int,
+     *     readyOverdueMinutes: int,
+     *     serviceRequestOverdueMinutes: int,
+     *     prepOverdueKitchenMinutes: int,
+     *     prepOverdueBarMinutes: int,
+     *     idleOccupiedMinutes: int,
+     *     paymentOverdueMinutes: int
+     * }
      */
     public function resolvedNotificationPreferences(): array
     {
         $prefs = is_array($this->notification_preferences) ? $this->notification_preferences : [];
 
         $digestChannel = (string) ($prefs['digestChannel'] ?? 'in-app');
+        if ($digestChannel === 'in-app-email') {
+            $digestChannel = 'email';
+        }
 
         return [
             'lowStock' => (bool) ($prefs['lowStock'] ?? true),
@@ -243,6 +259,13 @@ class OperationalSetting extends Model
             'digestChannel' => in_array($digestChannel, ['in-app', 'email'], true)
                 ? $digestChannel
                 : 'in-app',
+            'paidUnclosedMinutes' => max(1, (int) ($prefs['paidUnclosedMinutes'] ?? 5)),
+            'readyOverdueMinutes' => max(1, (int) ($prefs['readyOverdueMinutes'] ?? 3)),
+            'serviceRequestOverdueMinutes' => max(1, (int) ($prefs['serviceRequestOverdueMinutes'] ?? 2)),
+            'prepOverdueKitchenMinutes' => max(1, (int) ($prefs['prepOverdueKitchenMinutes'] ?? 15)),
+            'prepOverdueBarMinutes' => max(1, (int) ($prefs['prepOverdueBarMinutes'] ?? 8)),
+            'idleOccupiedMinutes' => max(1, (int) ($prefs['idleOccupiedMinutes'] ?? 10)),
+            'paymentOverdueMinutes' => max(1, (int) ($prefs['paymentOverdueMinutes'] ?? 15)),
         ];
     }
 

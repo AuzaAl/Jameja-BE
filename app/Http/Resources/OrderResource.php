@@ -44,6 +44,8 @@ class OrderResource extends JsonResource
             'code' => $this->code,
             'status' => $this->status->value,
             'status_label' => $this->status->label(),
+            'status_changed_at' => ($this->status_changed_at ?? $this->updated_at)->toIso8601String(),
+            'status_elapsed_minutes' => max(0, (int) ($this->status_changed_at ?? $this->updated_at)->diffInMinutes(now())),
             'payment_status' => $this->payment_status->value,
             'payment_status_label' => $this->payment_status->label(),
             'subtotal' => $this->subtotal,
