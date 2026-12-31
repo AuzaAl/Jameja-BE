@@ -79,7 +79,7 @@ final class ReportService
             ->cursor();
 
         foreach ($payments as $payment) {
-            if (! is_object($payment) || $payment->paid_at === null) {
+            if ($payment->paid_at === null) {
                 continue;
             }
 
@@ -111,7 +111,7 @@ final class ReportService
             ->cursor();
 
         foreach ($refunds as $refund) {
-            if (! is_object($refund) || $refund->refunded_at === null) {
+            if ($refund->refunded_at === null) {
                 continue;
             }
 

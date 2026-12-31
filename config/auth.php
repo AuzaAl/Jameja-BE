@@ -137,4 +137,10 @@ return [
 
     'session_lock_minutes' => (int) env('AUTH_SESSION_LOCK_MINUTES', 15),
 
+    'initial_admin' => [
+        'name' => env('ADMIN_NAME', 'Super Admin'),
+        'email' => env('ADMIN_EMAIL'),
+        'password' => env('ADMIN_PASSWORD'),
+    ],
+
 ];

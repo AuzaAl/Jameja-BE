@@ -17,9 +17,9 @@ class ProductionSeeder extends Seeder
     {
         $this->call(RoleSeeder::class);
 
-        $email = trim((string) env('ADMIN_EMAIL', ''));
-        $password = (string) env('ADMIN_PASSWORD', '');
-        $name = trim((string) env('ADMIN_NAME', 'Super Admin'));
+        $email = trim((string) config('auth.initial_admin.email', ''));
+        $password = (string) config('auth.initial_admin.password', '');
+        $name = trim((string) config('auth.initial_admin.name', 'Super Admin'));
 
         if ($email === '' || strlen($password) < 12) {
             throw new RuntimeException(
