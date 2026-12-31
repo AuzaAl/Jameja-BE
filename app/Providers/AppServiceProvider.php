@@ -66,9 +66,14 @@ class AppServiceProvider extends ServiceProvider
             return Limit::perMinute(120)->by('api|'.$key);
         });
 
-        // Public QR endpoints: scanned by anyone, must be abuse-resistant.
+        // Public QR endpoints: per-table limit prevents restaurant Wi-Fi NAT from starving other tables.
         RateLimiter::for('qr', function (Request $request) {
-            return Limit::perMinute(30)->by($request->ip());
+            $token = (string) ($request->route('token') ?? $request->route('tableCode') ?? 'resolve');
+
+            return [
+                Limit::perMinute(30)->by('qr-table|'.$request->ip().'|'.$token),
+                Limit::perMinute(300)->by('qr-ip|'.$request->ip()),
+            ];
         });
 
         // Staff login brute-force protection.

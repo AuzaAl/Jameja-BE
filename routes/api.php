@@ -43,15 +43,45 @@ use App\Http\Controllers\Api\StationController;
 use App\Http\Controllers\Api\TableGroupController;
 use App\Http\Controllers\Api\TableSessionController;
 use App\Http\Controllers\Api\VoucherController;
-use App\Http\Resources\UserResource;
 use App\Support\ApiResponse;
-use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Redis;
 use Illuminate\Support\Facades\Route;
 
-Route::get('/health', fn () => ApiResponse::success(
-    ['app' => config('app.name'), 'timezone' => config('app.timezone'), 'locale' => config('app.locale')],
-    'JaMeja API is running'
-));
+Route::get('/health', function () {
+    $checks = ['database' => 'ok'];
+    $healthy = true;
+
+    try {
+        DB::select('SELECT 1');
+    } catch (\Throwable) {
+        $checks['database'] = 'failed';
+        $healthy = false;
+    }
+
+    if (config('cache.default') === 'redis' || config('queue.default') === 'redis') {
+        try {
+            Redis::connection()->ping();
+            $checks['redis'] = 'ok';
+        } catch (\Throwable) {
+            $checks['redis'] = 'failed';
+            $healthy = false;
+        }
+    }
+
+    $payload = [
+        'app' => config('app.name'),
+        'timezone' => config('app.timezone'),
+        'locale' => config('app.locale'),
+        'checks' => $checks,
+    ];
+
+    if (! $healthy) {
+        return ApiResponse::error('JaMeja API tidak sehat.', 503, null, $payload, 'service_unavailable');
+    }
+
+    return ApiResponse::success($payload, 'JaMeja API is running');
+});
 
 // Gateway callback is public but authenticity is verified from the signature ([10.3]).
 Route::post('/webhooks/payment', PaymentWebhookController::class)
@@ -336,8 +366,3 @@ Route::middleware(['auth:sanctum', 'session.unlocked', 'password.changed'])->gro
         });
     });
 });
-
-Route::get('/user', fn (Request $request) => ApiResponse::success(
-    new UserResource($request->user()?->loadMissing('outlet')),
-    'User saat ini.'
-))->middleware(['auth:sanctum', 'session.unlocked', 'password.changed']);

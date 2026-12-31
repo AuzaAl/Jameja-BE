@@ -27,11 +27,6 @@ it('blocks business endpoints until the password is changed', function () {
         ->assertJsonPath('code', 'password_change_required');
 
     $this->withHeader('Authorization', 'Bearer '.$token)
-        ->getJson('/api/user')
-        ->assertForbidden()
-        ->assertJsonPath('code', 'password_change_required');
-
-    $this->withHeader('Authorization', 'Bearer '.$token)
         ->postJson('/api/auth/change-password', [
             'current_password' => 'password',
             'password' => 'new-password',
@@ -45,10 +40,6 @@ it('blocks business endpoints until the password is changed', function () {
 
     $this->withHeader('Authorization', 'Bearer '.$token)
         ->getJson('/api/outlets')
-        ->assertOk();
-
-    $this->withHeader('Authorization', 'Bearer '.$token)
-        ->getJson('/api/user')
         ->assertOk();
 });
 

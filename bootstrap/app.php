@@ -32,6 +32,9 @@ return Application::configure(basePath: dirname(__DIR__))
         ['middleware' => ['web', 'auth:sanctum', 'session.unlocked', 'password.changed']],
     )
     ->withMiddleware(function (Middleware $middleware): void {
+        // Respect reverse-proxy headers (X-Forwarded-For/Proto) so rate limits & HSTS see real clients.
+        $middleware->trustProxies(at: env('TRUSTED_PROXIES', '*'));
+
         // [14.3] Correlate every request log with its response via `X-Request-ID`.
         $middleware->append(AssignRequestId::class);
         $middleware->append(AddSecurityHeaders::class);

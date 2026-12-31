@@ -4,6 +4,7 @@ use App\Enums\Role;
 use App\Models\User;
 use Database\Seeders\RoleSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Log;
 use Monolog\Formatter\JsonFormatter;
 
@@ -97,4 +98,22 @@ it('blocks non-admins and guests from the pulse dashboard', function () {
     app('auth')->forgetGuards();
 
     $this->get('/pulse')->assertForbidden();
+});
+
+it('reports database check status in /api/health', function () {
+    $this->getJson('/api/health')
+        ->assertOk()
+        ->assertJsonPath('data.checks.database', 'ok');
+});
+
+it('allows only admins to pass the viewHorizon gate', function () {
+    $admin = User::factory()->create();
+    $admin->assignRole(Role::Admin->value);
+
+    $kasir = User::factory()->create();
+    $kasir->assignRole(Role::Kasir->value);
+
+    expect(Gate::forUser($admin)->allows('viewHorizon'))->toBeTrue()
+        ->and(Gate::forUser($kasir)->allows('viewHorizon'))->toBeFalse()
+        ->and(Gate::forUser(null)->allows('viewHorizon'))->toBeFalse();
 });

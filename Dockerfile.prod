@@ -1,5 +1,5 @@
 # Production-ready runtime for JaMeja POS API (FrankenPHP — multi-worker, no artisan serve)
-FROM dunglas/frankenphp:1-php8.4-alpine
+FROM dunglas/frankenphp:1-php8.5-alpine
 
 WORKDIR /app
 
@@ -31,5 +31,8 @@ ENV APP_ENV=production \
     CADDY_GLOBAL_OPTIONS="auto_https off"
 
 EXPOSE 8000
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+    CMD php -r "exit(@file_get_contents('http://127.0.0.1:8000/api/health') === false ? 1 : 0);"
 
 CMD ["frankenphp", "php-server", "--root=/app/public", "--listen=:8000"]

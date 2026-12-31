@@ -1,5 +1,16 @@
 <?php
 
+$reverbAllowedOrigins = array_values(array_filter(array_map(
+    'trim',
+    explode(',', (string) env('REVERB_ALLOWED_ORIGINS', '')),
+)));
+
+if ($reverbAllowedOrigins === []) {
+    $reverbAllowedOrigins = env('APP_ENV', 'production') === 'local'
+        ? ['*']
+        : array_values(array_filter([env('FRONTEND_URL', 'http://localhost:3000')]));
+}
+
 return [
 
     /*
@@ -82,14 +93,17 @@ return [
                     'scheme' => env('REVERB_SCHEME', 'https'),
                     'useTLS' => env('REVERB_SCHEME', 'https') === 'https',
                 ],
-                'allowed_origins' => ['*'],
+                'allowed_origins' => $reverbAllowedOrigins,
                 'ping_interval' => env('REVERB_APP_PING_INTERVAL', 60),
                 'activity_timeout' => env('REVERB_APP_ACTIVITY_TIMEOUT', 30),
                 'max_connections' => env('REVERB_APP_MAX_CONNECTIONS'),
                 'max_message_size' => env('REVERB_APP_MAX_MESSAGE_SIZE', 10_000),
                 'accept_client_events_from' => env('REVERB_APP_ACCEPT_CLIENT_EVENTS_FROM', 'members'),
                 'rate_limiting' => [
-                    'enabled' => env('REVERB_APP_RATE_LIMITING_ENABLED', false),
+                    'enabled' => filter_var(
+                        env('REVERB_APP_RATE_LIMITING_ENABLED', env('APP_ENV', 'production') === 'production'),
+                        FILTER_VALIDATE_BOOLEAN,
+                    ),
                     'max_attempts' => env('REVERB_APP_RATE_LIMIT_MAX_ATTEMPTS', 60),
                     'decay_seconds' => env('REVERB_APP_RATE_LIMIT_DECAY_SECONDS', 60),
                     'terminate_on_limit' => env('REVERB_APP_RATE_LIMIT_TERMINATE', false),

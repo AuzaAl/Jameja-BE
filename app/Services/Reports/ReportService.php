@@ -62,50 +62,69 @@ final class ReportService
      */
     public function sales(int $outletId, Carbon $from, Carbon $to, string $period = 'daily'): array
     {
-        $payments = $this->paidQuery($outletId, $from, $to)->get(['id', 'order_id', 'method', 'amount', 'paid_at']);
-        $refunds = $this->refundedQuery($outletId, $from, $to)->get(['id', 'order_id', 'method', 'amount', 'refunded_amount', 'refunded_at']);
-
         $buckets = $this->emptyBuckets($from, $to, $period);
+        $dateFormat = $period === 'monthly' ? 'Y-m' : 'Y-m-d';
         /** @var array<string, array<int, true>> $bucketOrders */
         $bucketOrders = [];
+        /** @var array<int, true> $allOrderIds */
+        $allOrderIds = [];
+        $grossSales = 0;
+        $cashSales = 0;
+        $totalRefunds = 0;
+
+        // Stream plain stdClass rows (no Eloquent hydration) so multi-month reports stay O(1) memory.
+        $payments = $this->paidQuery($outletId, $from, $to)
+            ->toBase()
+            ->select(['order_id', 'method', 'amount', 'paid_at'])
+            ->cursor();
 
         foreach ($payments as $payment) {
-            $paidAt = $payment->paid_at;
-
-            if ($paidAt === null) {
-                continue;
-            }
-
-            $key = $paidAt->format($period === 'monthly' ? 'Y-m' : 'Y-m-d');
-
-            if (! isset($buckets[$key])) {
+            if (! is_object($payment) || $payment->paid_at === null) {
                 continue;
             }
 
             $amount = (int) $payment->amount;
-            $buckets[$key]['gross_sales'] += $amount;
+            $orderId = (int) $payment->order_id;
+            $isCash = (string) $payment->method === 'cash';
 
-            if ((string) $payment->method === 'cash') {
-                $buckets[$key]['cash_sales'] += $amount;
+            $grossSales += $amount;
+            if ($isCash) {
+                $cashSales += $amount;
             }
+            $allOrderIds[$orderId] = true;
 
-            $bucketOrders[$key][(int) $payment->order_id] = true;
-        }
-
-        foreach ($refunds as $refund) {
-            $refundedAt = $refund->refunded_at;
-
-            if ($refundedAt === null) {
-                continue;
-            }
-
-            $key = $refundedAt->format($period === 'monthly' ? 'Y-m' : 'Y-m-d');
-
+            $key = Carbon::parse((string) $payment->paid_at)->format($dateFormat);
             if (! isset($buckets[$key])) {
                 continue;
             }
 
-            $buckets[$key]['total_refunds'] += $refund->effectiveRefundedAmount();
+            $buckets[$key]['gross_sales'] += $amount;
+            if ($isCash) {
+                $buckets[$key]['cash_sales'] += $amount;
+            }
+            $bucketOrders[$key][$orderId] = true;
+        }
+
+        $refunds = $this->refundedQuery($outletId, $from, $to)
+            ->toBase()
+            ->select(['amount', 'refunded_amount', 'refunded_at'])
+            ->cursor();
+
+        foreach ($refunds as $refund) {
+            if (! is_object($refund) || $refund->refunded_at === null) {
+                continue;
+            }
+
+            $refundedRaw = (int) $refund->refunded_amount;
+            $effectiveRefund = $refundedRaw > 0 ? $refundedRaw : (int) $refund->amount;
+            $totalRefunds += $effectiveRefund;
+
+            $key = Carbon::parse((string) $refund->refunded_at)->format($dateFormat);
+            if (! isset($buckets[$key])) {
+                continue;
+            }
+
+            $buckets[$key]['total_refunds'] += $effectiveRefund;
         }
 
         $series = [];
@@ -126,18 +145,17 @@ final class ReportService
             ];
         }
 
-        $grossSales = (int) $payments->sum('amount');
-        $totalRefunds = (int) $refunds->sum(fn (Payment $refund): int => $refund->effectiveRefundedAmount());
         $netSales = $grossSales - $totalRefunds;
-        $cashSales = (int) $payments->where('method', 'cash')->sum('amount');
-        $orderIds = $payments
-            ->pluck('order_id')
-            ->map(fn (mixed $id): int => (int) $id)
-            ->unique()
-            ->values();
-        $orders = $orderIds->isEmpty()
-            ? collect()
-            : Order::query()->whereIn('id', $orderIds)->get(['id', 'tax_amount', 'service_charge_amount', 'discount_amount']);
+        $totalOrders = count($allOrderIds);
+
+        // Aggregate order tax/service/discount in SQL via subquery to avoid large WHERE IN bind limits.
+        $orderTotals = $totalOrders === 0
+            ? null
+            : Order::query()
+                ->whereIn('id', $this->paidQuery($outletId, $from, $to)->select('order_id'))
+                ->toBase()
+                ->selectRaw('COALESCE(SUM(tax_amount), 0) as tax_amount, COALESCE(SUM(service_charge_amount), 0) as service_charge_amount, COALESCE(SUM(discount_amount), 0) as discount_amount')
+                ->first();
 
         return [
             'period' => $period,
@@ -147,13 +165,13 @@ final class ReportService
                 'gross_sales' => $grossSales,
                 'total_refunds' => $totalRefunds,
                 'net_sales' => $netSales,
-                'total_orders' => $orderIds->count(),
-                'average_order_value' => $this->average($netSales, $orderIds->count()),
+                'total_orders' => $totalOrders,
+                'average_order_value' => $this->average($netSales, $totalOrders),
                 'cash_sales' => $cashSales,
                 'non_cash_sales' => $grossSales - $cashSales,
-                'tax_amount' => (int) $orders->sum('tax_amount'),
-                'service_charge_amount' => (int) $orders->sum('service_charge_amount'),
-                'discount_amount' => (int) $orders->sum('discount_amount'),
+                'tax_amount' => is_object($orderTotals) ? (int) $orderTotals->tax_amount : 0,
+                'service_charge_amount' => is_object($orderTotals) ? (int) $orderTotals->service_charge_amount : 0,
+                'discount_amount' => is_object($orderTotals) ? (int) $orderTotals->discount_amount : 0,
             ],
             'series' => $series,
         ];

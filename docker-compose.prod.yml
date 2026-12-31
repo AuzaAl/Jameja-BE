@@ -1,0 +1,84 @@
+name: jameja-be-prod
+
+# Production stack template: 4 required app processes (app, horizon, reverb, scheduler)
+# plus PostgreSQL 18 and Redis 8. Fill all secrets in .env (never commit .env).
+
+x-app: &app
+  build:
+    context: .
+    dockerfile: Dockerfile.prod
+  image: jameja-be:prod
+  env_file:
+    - .env
+  restart: unless-stopped
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+
+services:
+  app:
+    <<: *app
+    container_name: jameja-app
+    ports:
+      - "${APP_PORT:-8000}:8000"
+    volumes:
+      - storage:/app/storage/app/public
+
+  horizon:
+    <<: *app
+    container_name: jameja-horizon
+    command: ["php", "artisan", "horizon"]
+    healthcheck:
+      disable: true
+
+  reverb:
+    <<: *app
+    container_name: jameja-reverb
+    command: ["php", "artisan", "reverb:start", "--host=0.0.0.0", "--port=8080"]
+    ports:
+      - "${REVERB_PORT:-8080}:8080"
+    healthcheck:
+      disable: true
+
+  scheduler:
+    <<: *app
+    container_name: jameja-scheduler
+    command: ["php", "artisan", "schedule:work"]
+    healthcheck:
+      disable: true
+
+  postgres:
+    image: postgres:18-alpine
+    container_name: jameja-postgres
+    environment:
+      POSTGRES_DB: ${DB_DATABASE:?set DB_DATABASE}
+      POSTGRES_USER: ${DB_USERNAME:?set DB_USERNAME}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  redis:
+    image: redis:8-alpine
+    container_name: jameja-redis
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  redisdata:
+  storage:
