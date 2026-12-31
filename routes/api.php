@@ -47,6 +47,7 @@ use App\Support\ApiResponse;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Redis;
 use Illuminate\Support\Facades\Route;
+use Throwable;
 
 Route::get('/health', function () {
     $checks = ['database' => 'ok'];
@@ -54,7 +55,7 @@ Route::get('/health', function () {
 
     try {
         DB::select('SELECT 1');
-    } catch (\Throwable) {
+    } catch (Throwable) {
         $checks['database'] = 'failed';
         $healthy = false;
     }
@@ -63,7 +64,7 @@ Route::get('/health', function () {
         try {
             Redis::connection()->ping();
             $checks['redis'] = 'ok';
-        } catch (\Throwable) {
+        } catch (Throwable) {
             $checks['redis'] = 'failed';
             $healthy = false;
         }
